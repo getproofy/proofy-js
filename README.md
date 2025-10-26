@@ -12,4 +12,3 @@ Commands are run from this repository root.
 - Build all packages: `npm run build`
 
 Node.js 18+ is required.
-

@@ -1,0 +1,36 @@
+{
+  "name": "proofy-commons-js",
+  "version": "0.1.0",
+  "description": "Shared utilities, types, and async HTTP client for Proofy JS tooling",
+  "license": "Apache-2.0",
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.7",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.6.3",
+    "vitest": "^4.0.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && sed -e '1s/.*/export {};/' dist/index.js > dist/index.mjs",
+    "clean": "rimraf dist",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build"
+  }
+}

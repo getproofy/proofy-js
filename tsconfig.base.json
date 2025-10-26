@@ -10,7 +10,12 @@
     "forceConsistentCasingInFileNames": true,
     "moduleResolution": "Node",
     "resolveJsonModule": true,
-    "sourceMap": true
+    "sourceMap": true,
+    "baseUrl": ".",
+    "paths": {
+      "proofy-commons-js": ["packages/proofy-commons-js/src"],
+      "proofy-commons-js/*": ["packages/proofy-commons-js/src/*"]
+    }
   }
 }
 

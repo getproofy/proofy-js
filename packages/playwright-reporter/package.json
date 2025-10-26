@@ -16,6 +16,9 @@
     "reporter",
     "proofy"
   ],
+  "dependencies": {
+    "proofy-commons-js": "file:../proofy-commons-js"
+  },
   "peerDependencies": {
     "@playwright/test": ">=1.40.0"
   },
@@ -23,12 +26,14 @@
     "@playwright/test": "^1.48.2",
     "@types/node": "^20.12.7",
     "rimraf": "^6.0.1",
-    "typescript": "^5.6.3"
+    "typescript": "^5.6.3",
+    "vitest": "^4.0.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "clean": "rimraf dist",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "prepublishOnly": "npm run build"
   }
 }
-

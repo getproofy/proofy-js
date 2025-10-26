@@ -14,7 +14,11 @@
     "build": "npm -ws run build",
     "clean": "npm -ws run clean || true",
     "lint": "echo \"No linter configured yet\"",
-    "test": "echo \"No tests yet\""
+    "test": "npm -ws run test",
+    "test:coverage": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@vitest/ui": "^4.0.3",
+    "vitest": "^4.0.3"
   }
 }
-
