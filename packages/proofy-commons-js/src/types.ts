@@ -29,7 +29,7 @@ export type ProofyTestResult = {
   endedAt?: string;
   error?: {
     message?: string;
-    stack?: string;
+    trace?: string;
   };
   stdout?: string[];
   stderr?: string[];

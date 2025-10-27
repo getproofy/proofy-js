@@ -6,4 +6,5 @@ coverage/
 .env
 .npmrc
 .tmp/
+*.tsbuildinfo
 

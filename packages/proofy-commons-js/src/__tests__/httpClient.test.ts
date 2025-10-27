@@ -27,16 +27,8 @@ describe('ProofyClient', () => {
   });
 
   describe('request', () => {
-    it('should make successful GET request', async () => {
-      fetchMock.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: new Map([['content-type', 'application/json']]),
-        json: async () => ({ data: 'test' }),
-      });
-
-      // Access private method through beginRun which uses GET internally would be complex
-      // Instead we'll test through public methods
+    it('should make successful request', async () => {
+      // Test through public method beginRun which uses POST internally
       const mockResponse = { id: 1, started_at: '2024-01-01T00:00:00Z' };
       fetchMock.mockResolvedValueOnce({
         ok: true,
@@ -336,14 +328,14 @@ describe('ProofyClient', () => {
         retry: 1,
         error: {
           message: 'Assertion failed',
-          stack: 'stack trace',
+          trace: 'stack trace',
         },
         endedAt: '2024-01-01T12:00:00Z',
       });
 
       const callBody = JSON.parse(fetchMock.mock.calls[0][1].body);
       expect(callBody.status).toBe(ProofyResultStatus.FAILED);
-      expect(callBody.message).toBe('Assertion failed');
+      expect(callBody.message).toBe('Assertion failed\n\nstack trace');
     });
 
     it('should map timedOut to BROKEN status', async () => {
@@ -421,7 +413,7 @@ describe('ProofyClient', () => {
       fetchMock.mockResolvedValueOnce({
         ok: true,
         status: 204,
-        headers: new Map([['content-type', 'application/json']]),
+        headers: new Map(),
         text: async () => '',
       });
 
@@ -515,15 +507,15 @@ describe('ProofyClient', () => {
   });
 
   describe('finalizeArtifact', () => {
-    it('should finalize an artifact', async () => {
+    it('should finalize an artifact and return status code', async () => {
       fetchMock.mockResolvedValueOnce({
         ok: true,
-        status: 201,
+        status: 200,
         headers: new Map([['content-type', 'application/json']]),
-        json: async () => ({}),
+        json: async () => ({ success: true }),
       });
 
-      await client.finalizeArtifact('42', '100', '9001');
+      const result = await client.finalizeArtifact('42', '100', '9001');
 
       expect(fetchMock).toHaveBeenCalledWith(
         'https://api.test.com/v1/runs/42/results/100/artifacts/9001/finalize',
@@ -532,6 +524,26 @@ describe('ProofyClient', () => {
           body: JSON.stringify({}),
         })
       );
+      expect(result).toEqual({
+        statusCode: 200,
+        body: { success: true },
+      });
+    });
+
+    it('should return status code and empty body on error', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        headers: new Map([['content-type', 'application/json']]),
+        json: async () => ({ error: 'Not found' }),
+      });
+
+      const result = await client.finalizeArtifact('42', '100', '9001');
+
+      expect(result).toEqual({
+        statusCode: 404,
+        body: {},
+      });
     });
   });
 

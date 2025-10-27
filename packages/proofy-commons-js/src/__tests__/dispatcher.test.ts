@@ -6,11 +6,14 @@ import type { ProofyConfig, ProofyTestResult } from '../types';
 // Mock the ProofyClient
 vi.mock('../httpClient', () => {
   return {
-    ProofyClient: vi.fn().mockImplementation(() => ({
-      beginRun: vi.fn(),
-      sendTestResult: vi.fn(),
-      endRun: vi.fn(),
-    })),
+    ProofyClient: vi.fn().mockImplementation(function() {
+      return {
+        beginRun: vi.fn(),
+        sendTestResult: vi.fn(),
+        endRun: vi.fn(),
+        uploadArtifact: vi.fn(),
+      };
+    }),
   };
 });
 

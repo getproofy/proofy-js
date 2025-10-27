@@ -40,6 +40,32 @@ export class ProofyClient {
     this.config = config;
   }
 
+  private guessMimeType(filename: string): string {
+    const ext = filename.toLowerCase().split('.').pop();
+    const mimeMap: Record<string, string> = {
+      'txt': 'text/plain',
+      'html': 'text/html',
+      'htm': 'text/html',
+      'css': 'text/css',
+      'js': 'application/javascript',
+      'json': 'application/json',
+      'xml': 'application/xml',
+      'pdf': 'application/pdf',
+      'zip': 'application/zip',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
+      'gif': 'image/gif',
+      'webp': 'image/webp',
+      'svg': 'image/svg+xml',
+      'mp4': 'video/mp4',
+      'webm': 'video/webm',
+      'mp3': 'audio/mpeg',
+      'wav': 'audio/wav',
+    };
+    return ext ? (mimeMap[ext] || 'application/octet-stream') : 'application/octet-stream';
+  }
+
   private async request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
     const url = joinUrl(this.config.endpoint, path);
     const headers: Record<string, string> = {
@@ -154,6 +180,7 @@ export class ProofyClient {
       }
       return new Date().toISOString();
     })();
+
     const body: Record<string, unknown> = {
       name: result.title,
       path: result.path,
@@ -211,9 +238,172 @@ export class ProofyClient {
     return { artifactId: String(res.artifact_id), upload: res.upload, reservation_expires_at: res.reservation_expires_at };
   }
 
-  async finalizeArtifact(runId: string, resultId: string, artifactId: string): Promise<void> {
-    await this.request('POST', `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}/artifacts/${encodeURIComponent(artifactId)}/finalize`, {});
+  async finalizeArtifact(runId: string, resultId: string, artifactId: string): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+    try {
+      const body = await this.request<Record<string, unknown>>('POST', `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}/artifacts/${encodeURIComponent(artifactId)}/finalize`, {});
+      return { statusCode: 200, body: body || {} };
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return { statusCode: err.status, body: {} };
+      }
+      throw err;
+    }
   }
+
+  /**
+   * Upload data to a presigned URL (typically PUT).
+   * 
+   * For S3 presigned URLs, we MUST NOT include default client headers
+   * (Authorization, User-Agent, Accept) as they weren't part of the signature.
+   * We create a standalone request without the client's default headers.
+   */
+  async uploadToPresignedUrl(
+    url: string,
+    data: Buffer | Uint8Array,
+    headers?: Record<string, string>
+  ): Promise<void> {
+    const debug = String(process.env.PROOFY_DEBUG || '').toLowerCase();
+    const isDebug = debug === '1' || debug === 'true' || debug === 'yes';
+    
+    if (isDebug) {
+      // eslint-disable-next-line no-console
+      console.log('[ProofyClient]', 'uploadToPresignedUrl', 'PUT', url, `(${data.length} bytes)`);
+    }
+
+    // Use a clean fetch call without any default headers
+    const uploadRes = await fetch(url, {
+      method: 'PUT',
+      headers: headers || {},
+      body: data as unknown as BodyInit,
+    });
+
+    if (!uploadRes.ok) {
+      throw new Error(`Failed to upload to presigned URL: ${uploadRes.status} ${uploadRes.statusText}`);
+    }
+  }
+
+  /**
+   * Upload an artifact with known metadata: presign, upload, finalize.
+   * 
+   * @param runId - Run ID
+   * @param resultId - Result ID
+   * @param file - Buffer or file path
+   * @param filename - Filename
+   * @param mimeType - MIME type
+   * @param sizeBytes - File size in bytes
+   * @param hashSha256 - SHA-256 hex digest
+   * @param type - Artifact type (default: OTHER)
+   * @returns Object with artifactId, statusCode, and finalize response
+   */
+  async uploadArtifactFile(
+    runId: string,
+    resultId: string,
+    options: {
+      file: Buffer | string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      hashSha256: string;
+      type?: ProofyArtifactType | number;
+    }
+  ): Promise<{ artifactId: string; statusCode: number; finalize: Record<string, unknown> }> {
+    // Step 1: Presign
+    const presignResponse = await this.presignArtifact(runId, resultId, {
+      filename: options.filename,
+      mimeType: options.mimeType,
+      sizeBytes: options.sizeBytes,
+      hashSha256: options.hashSha256,
+      type: options.type ?? ProofyArtifactType.OTHER,
+    });
+
+    const { method, url, headers } = presignResponse.upload;
+
+    if (method !== 'PUT' || !url) {
+      throw new Error('Invalid presign response: missing PUT upload URL.');
+    }
+
+    // Step 2: Load file data if path provided
+    let buffer: Buffer;
+    if (typeof options.file === 'string') {
+      const fs = await import('fs/promises');
+      buffer = await fs.readFile(options.file);
+    } else {
+      buffer = options.file;
+    }
+
+    // Step 3: Upload to presigned URL
+    await this.uploadToPresignedUrl(url, buffer, headers);
+
+    // Step 4: Finalize
+    const { statusCode, body } = await this.finalizeArtifact(runId, resultId, presignResponse.artifactId);
+
+    return {
+      artifactId: presignResponse.artifactId,
+      statusCode,
+      finalize: body,
+    };
+  }
+
+  /**
+   * Upload an artifact by auto-computing size, MIME type, and SHA-256.
+   * 
+   * @param runId - Run ID
+   * @param resultId - Result ID
+   * @param file - File path, Buffer, or base64 string
+   * @param filename - Optional filename (required if file is not a path)
+   * @param mimeType - Optional MIME type (auto-detected if omitted)
+   * @param type - Artifact type (default: OTHER)
+   * @returns Object with artifactId, statusCode, and finalize response
+   */
+  async uploadArtifact(
+    runId: string,
+    resultId: string,
+    options: {
+      file: string | Buffer;
+      filename?: string;
+      mimeType?: string;
+      type?: ProofyArtifactType | number;
+    }
+  ): Promise<{ artifactId: string; statusCode: number; finalize: Record<string, unknown> }> {
+    const crypto = await import('crypto');
+    
+    // Determine filename
+    let finalFilename: string;
+    if (typeof options.file === 'string') {
+      const path = await import('path');
+      finalFilename = options.filename || path.basename(options.file);
+    } else {
+      if (!options.filename) {
+        throw new Error("'filename' is required when 'file' is not a path");
+      }
+      finalFilename = options.filename;
+    }
+
+    // Guess MIME type if not provided
+    const finalMimeType = options.mimeType || this.guessMimeType(finalFilename);
+
+    // Compute size and sha256
+    let buffer: Buffer;
+    if (typeof options.file === 'string') {
+      const fs = await import('fs/promises');
+      buffer = await fs.readFile(options.file);
+    } else {
+      buffer = options.file;
+    }
+
+    const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+    const sizeBytes = buffer.length;
+
+    return await this.uploadArtifactFile(runId, resultId, {
+      file: buffer,
+      filename: finalFilename,
+      mimeType: finalMimeType,
+      sizeBytes,
+      hashSha256: hash,
+      type: options.type ?? ProofyArtifactType.OTHER,
+    });
+  }
+
 }
 
 

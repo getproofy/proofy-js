@@ -1,5 +1,6 @@
 import type { ProofyConfig, ProofyRunBegin, ProofyRunEnd, ProofyTestResult } from './types';
 import { ProofyClient } from './httpClient';
+import { ProofyArtifactType } from './types';
 
 export type ProofyDispatcherOptions = {
   framework?: string;
@@ -40,11 +41,53 @@ export class ProofyDispatcher {
       // flush any queued results
       if (this.pendingResults.length > 0) {
         for (const r of this.pendingResults) {
-          const p = this.schedule(() =>
-            this.client
-              .sendTestResult(runId, r)
-              .catch(err => this.logError('sendTestResult', err))
-          );
+          const p = this.schedule(async () => {
+            try {
+              const { resultId } = await this.client.sendTestResult(runId, r);
+              
+              // Upload error stack trace as tracing artifact if present
+              if (r.error?.trace) {
+                try {
+                  const traceBuffer = Buffer.from(r.error.trace, 'utf-8');
+                  await this.client.uploadArtifact(runId, resultId, {
+                    file: traceBuffer,
+                    filename: 'trace.txt',
+                    mimeType: 'text/plain',
+                    type: ProofyArtifactType.TRACE,
+                  });
+                } catch (err) {
+                  this.logError('uploadArtifact(trace.txt)', err);
+                }
+              }
+              
+              // Upload attachments if present
+              if (r.attachments && r.attachments.length > 0) {
+                for (const attachment of r.attachments) {
+                  try {
+                    let file: string | Buffer;
+                    if (attachment.path) {
+                      file = attachment.path;
+                    } else if (attachment.bodyBase64) {
+                      file = Buffer.from(attachment.bodyBase64, 'base64');
+                    } else {
+                      throw new Error('Attachment must have either path or bodyBase64');
+                    }
+                    
+                    await this.client.uploadArtifact(runId, resultId, {
+                      file,
+                      filename: attachment.name,
+                      mimeType: attachment.contentType,
+                      type: ProofyArtifactType.ATTACHMENT,
+                    });
+                  } catch (err) {
+                    this.logError(`uploadArtifact(${attachment.name})`, err);
+                  }
+                }
+              }
+            } catch (err) {
+              this.logError('sendTestResult', err);
+            }
+          });
           this.inflight.push(p);
         }
         this.pendingResults = [];
@@ -59,11 +102,54 @@ export class ProofyDispatcher {
       this.pendingResults.push(result);
       return;
     }
-    const p = this.schedule(() =>
-      this.client
-        .sendTestResult(this.runId!, result)
-        .catch(err => this.logError('sendTestResult', err))
-    );
+    const p = this.schedule(async () => {
+      try {
+        // Send the test result first
+        const { resultId } = await this.client.sendTestResult(this.runId!, result);
+        
+        // Upload error stack trace as tracing artifact if present
+        if (result.error?.trace) {
+          try {
+            const traceBuffer = Buffer.from(result.error.trace, 'utf-8');
+            await this.client.uploadArtifact(this.runId!, resultId, {
+              file: traceBuffer,
+              filename: 'trace.txt',
+              mimeType: 'text/plain',
+              type: ProofyArtifactType.TRACE,
+            });
+          } catch (err) {
+            this.logError('uploadArtifact(trace.txt)', err);
+          }
+        }
+        
+        // Upload attachments if present
+        if (result.attachments && result.attachments.length > 0) {
+          for (const attachment of result.attachments) {
+            try {
+              let file: string | Buffer;
+              if (attachment.path) {
+                file = attachment.path;
+              } else if (attachment.bodyBase64) {
+                file = Buffer.from(attachment.bodyBase64, 'base64');
+              } else {
+                throw new Error('Attachment must have either path or bodyBase64');
+              }
+              
+              await this.client.uploadArtifact(this.runId!, resultId, {
+                file,
+                filename: attachment.name,
+                mimeType: attachment.contentType,
+                type: ProofyArtifactType.ATTACHMENT,
+              });
+            } catch (err) {
+              this.logError(`uploadArtifact(${attachment.name})`, err);
+            }
+          }
+        }
+      } catch (err) {
+        this.logError('sendTestResult', err);
+      }
+    });
     this.inflight.push(p);
   }
 
