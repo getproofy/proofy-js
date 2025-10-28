@@ -23,6 +23,7 @@ export type ProofyTestResult = {
   line?: number;
   column?: number;
   outcome: 'passed' | 'failed' | 'skipped' | 'timedOut' | 'interrupted';
+  status: ProofyResultStatus; // Numeric status for Proofy API
   durationMs: number;
   retry: number;
   startedAt?: string;

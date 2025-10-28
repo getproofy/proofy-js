@@ -150,13 +150,6 @@ export class ProofyClient {
   }
 
   async sendTestResult(runId: string, result: ProofyTestResult): Promise<{ resultId: string }> {
-    const statusMap: Record<ProofyTestResult['outcome'], ProofyResultStatus> = {
-      passed: ProofyResultStatus.PASSED,
-      failed: ProofyResultStatus.FAILED,
-      skipped: ProofyResultStatus.SKIPPED,
-      timedOut: ProofyResultStatus.BROKEN,
-      interrupted: ProofyResultStatus.BROKEN,
-    };
     const isTerminal = ['passed', 'failed', 'timedOut', 'interrupted', 'skipped'].includes(result.outcome);
 
     // Determine timestamps
@@ -185,7 +178,7 @@ export class ProofyClient {
       name: result.title,
       path: result.path,
       test_identifier: result.testIdentifier,
-      status: statusMap[result.outcome] ?? ProofyResultStatus.IN_PROGRESS,
+      status: result.status,
       started_at: computedStartedAt,
       ended_at: computedEndedAt,
       duration_ms: typeof result.durationMs === 'number' ? result.durationMs : undefined,

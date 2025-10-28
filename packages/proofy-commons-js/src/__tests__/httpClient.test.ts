@@ -295,6 +295,7 @@ describe('ProofyClient', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 1234,
         retry: 0,
         startedAt: '2024-01-01T12:00:00Z',
@@ -324,6 +325,7 @@ describe('ProofyClient', () => {
         path: 'suite/Test B',
         testIdentifier: 'suite/Test B',
         outcome: 'failed',
+        status: ProofyResultStatus.FAILED,
         durationMs: 500,
         retry: 1,
         error: {
@@ -352,6 +354,7 @@ describe('ProofyClient', () => {
         path: 'suite/Test C',
         testIdentifier: 'suite/Test C',
         outcome: 'timedOut',
+        status: ProofyResultStatus.BROKEN,
         durationMs: 30000,
         retry: 0,
         endedAt: '2024-01-01T12:00:30Z',
@@ -375,6 +378,7 @@ describe('ProofyClient', () => {
         path: 'suite/Test D',
         testIdentifier: 'suite/Test D',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 1000,
         retry: 0,
         endedAt: '2024-01-01T12:00:01Z',
@@ -399,6 +403,7 @@ describe('ProofyClient', () => {
         path: 'suite/Test E',
         testIdentifier: 'suite/Test E',
         outcome: 'passed', // terminal
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       });

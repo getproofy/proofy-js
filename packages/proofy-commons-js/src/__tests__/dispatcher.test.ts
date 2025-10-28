@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { ProofyDispatcher } from '../dispatcher';
 import { ProofyClient } from '../httpClient';
 import type { ProofyConfig, ProofyTestResult } from '../types';
+import { ProofyResultStatus } from '../types';
 
 // Mock the ProofyClient
 vi.mock('../httpClient', () => {
@@ -130,6 +131,7 @@ describe('ProofyDispatcher', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       };
@@ -153,6 +155,7 @@ describe('ProofyDispatcher', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       };
@@ -175,6 +178,7 @@ describe('ProofyDispatcher', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       };
@@ -198,6 +202,7 @@ describe('ProofyDispatcher', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       };
@@ -227,6 +232,7 @@ describe('ProofyDispatcher', () => {
         path: `suite/Test ${i}`,
         testIdentifier: `suite/Test ${i}`,
         outcome: 'passed' as const,
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       }));
@@ -254,6 +260,7 @@ describe('ProofyDispatcher', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       });
@@ -297,6 +304,7 @@ describe('ProofyDispatcher', () => {
         path: 'suite/Test A',
         testIdentifier: 'suite/Test A',
         outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       });
@@ -376,6 +384,7 @@ describe('ProofyDispatcher', () => {
         path: `suite/Test ${i}`,
         testIdentifier: `suite/Test ${i}`,
         outcome: 'passed' as const,
+        status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       }));
@@ -417,6 +426,7 @@ describe('ProofyDispatcher', () => {
           path: `suite/Test ${i}`,
           testIdentifier: `suite/Test ${i}`,
           outcome: 'passed',
+          status: ProofyResultStatus.PASSED,
           durationMs: 100,
           retry: 0,
         });
@@ -449,6 +459,7 @@ describe('ProofyDispatcher', () => {
           path: 'suite/Test Passed',
           testIdentifier: 'suite/Test Passed',
           outcome: 'passed',
+          status: ProofyResultStatus.PASSED,
           durationMs: 100,
           retry: 0,
         },
@@ -458,6 +469,7 @@ describe('ProofyDispatcher', () => {
           path: 'suite/Test Failed',
           testIdentifier: 'suite/Test Failed',
           outcome: 'failed',
+          status: ProofyResultStatus.FAILED,
           durationMs: 200,
           retry: 1,
           error: { message: 'Failed' },
@@ -468,6 +480,7 @@ describe('ProofyDispatcher', () => {
           path: 'suite/Test Skipped',
           testIdentifier: 'suite/Test Skipped',
           outcome: 'skipped',
+          status: ProofyResultStatus.SKIPPED,
           durationMs: 0,
           retry: 0,
         },

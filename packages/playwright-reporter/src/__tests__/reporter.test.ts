@@ -1,16 +1,19 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { ProofyPlaywrightReporter } from '../reporter';
 import type { FullConfig, Suite, TestCase, TestResult, TestError } from '@playwright/test/reporter';
+import { resolveProofyConfig, assertValidConfig, ProofyDispatcher } from 'proofy-commons-js';
 
 // Mock proofy-commons-js
-vi.mock('proofy-commons-js', () => {
-  const mockDispatcher = {
-    startRun: vi.fn().mockResolvedValue(undefined),
-    sendResult: vi.fn(),
-    endRun: vi.fn().mockResolvedValue(undefined),
-  };
+const mockDispatcher = {
+  startRun: vi.fn().mockResolvedValue(undefined),
+  sendResult: vi.fn(),
+  endRun: vi.fn().mockResolvedValue(undefined),
+};
 
+vi.mock('proofy-commons-js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('proofy-commons-js')>();
   return {
+    ...actual,
     resolveProofyConfig: vi.fn((partial) => ({
       endpoint: partial?.endpoint || 'https://api.test.com',
       token: partial?.token || 'test-token',
@@ -18,25 +21,26 @@ vi.mock('proofy-commons-js', () => {
       mode: 'live',
     })),
     assertValidConfig: vi.fn(),
-    ProofyDispatcher: vi.fn().mockImplementation(() => mockDispatcher),
+    ProofyDispatcher: vi.fn(function(this: any) {
+      return mockDispatcher;
+    }),
   };
 });
 
 describe('ProofyPlaywrightReporter', () => {
   let reporter: ProofyPlaywrightReporter;
-  let mockDispatcher: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockDispatcher.startRun.mockResolvedValue(undefined);
+    mockDispatcher.sendResult.mockClear();
+    mockDispatcher.endRun.mockResolvedValue(undefined);
+    
     reporter = new ProofyPlaywrightReporter({
       endpoint: 'https://api.test.com',
       token: 'test-token',
       project: '123',
     });
-
-    // Get mocked dispatcher
-    const { ProofyDispatcher } = require('proofy-commons-js');
-    mockDispatcher = ProofyDispatcher.mock.results[ProofyDispatcher.mock.results.length - 1].value;
   });
 
   afterEach(() => {
@@ -70,8 +74,6 @@ describe('ProofyPlaywrightReporter', () => {
       const mockSuite: Suite = {} as any;
 
       reporter.onBegin(mockConfig, mockSuite);
-
-      const { ProofyDispatcher, resolveProofyConfig, assertValidConfig } = require('proofy-commons-js');
 
       expect(resolveProofyConfig).toHaveBeenCalledWith({
         endpoint: 'https://api.test.com',
@@ -129,6 +131,7 @@ describe('ProofyPlaywrightReporter', () => {
         project: {
           metadata: { browser: 'chromium' },
         },
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -166,6 +169,7 @@ describe('ProofyPlaywrightReporter', () => {
           column: 3,
         },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -190,10 +194,10 @@ describe('ProofyPlaywrightReporter', () => {
           outcome: 'failed',
           durationMs: 500,
           retry: 1,
-          error: {
+          error: expect.objectContaining({
             message: 'Assertion failed', // ANSI codes stripped
-            stack: 'Error: Assertion failed\n  at test.ts:20',
-          },
+            trace: expect.stringContaining('Error: Assertion failed'),
+          }),
           stdout: ['log line 1'],
           stderr: ['error line 1'],
         })
@@ -210,6 +214,7 @@ describe('ProofyPlaywrightReporter', () => {
           column: 2,
         },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -240,6 +245,7 @@ describe('ProofyPlaywrightReporter', () => {
           column: 2,
         },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -271,6 +277,7 @@ describe('ProofyPlaywrightReporter', () => {
           column: 2,
         },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -301,6 +308,7 @@ describe('ProofyPlaywrightReporter', () => {
           column: 2,
         },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -353,6 +361,7 @@ describe('ProofyPlaywrightReporter', () => {
           column: 2,
         },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -382,6 +391,7 @@ describe('ProofyPlaywrightReporter', () => {
         title: 'test',
         location: { file: '/test.ts', line: 1, column: 1 },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -408,6 +418,7 @@ describe('ProofyPlaywrightReporter', () => {
             viewport: '1920x1080',
           },
         },
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -536,6 +547,7 @@ describe('ProofyPlaywrightReporter', () => {
         title: 'test with ANSI',
         location: { file: '/test.ts', line: 1, column: 1 },
         project: {},
+        annotations: [],
       } as any;
 
       const mockResult: TestResult = {
@@ -555,10 +567,10 @@ describe('ProofyPlaywrightReporter', () => {
 
       expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
         expect.objectContaining({
-          error: {
+          error: expect.objectContaining({
             message: 'Red text and green text',
-            stack: 'stack',
-          },
+            trace: expect.stringContaining('stack'),
+          }),
         })
       );
     });

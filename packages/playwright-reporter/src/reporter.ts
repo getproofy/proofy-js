@@ -1,7 +1,7 @@
 import type { FullConfig, Reporter, Suite, TestCase, TestError, TestResult } from '@playwright/test/reporter';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { resolveProofyConfig, assertValidConfig, ProofyDispatcher } from 'proofy-commons-js';
+import { resolveProofyConfig, assertValidConfig, ProofyDispatcher, ProofyResultStatus } from 'proofy-commons-js';
 import type { ProofyConfig, ProofyTestResult } from 'proofy-commons-js';
 
 function stripAnsi(input?: string): string | undefined {
@@ -21,9 +21,9 @@ function formatErrorForServer(
   const cleanStack = stripAnsi(rawError.stack || '');
   const cleanSnippet = stripAnsi(rawError.snippet || '');
 
-  // Brief summary: first 5 lines of the error message
+  // Brief summary
   const message = cleanMessage
-    ? cleanMessage.split('\n').slice(0, 5).join('\n')
+    ? cleanMessage
     : undefined;
 
   // Detailed trace: stack + location info + code snippet
@@ -33,20 +33,77 @@ function formatErrorForServer(
     traceParts.push(cleanStack.trim());
   }
   
-  if (location) {
-    traceParts.push('');
-    traceParts.push(`Location: ${location.file}:${location.line}:${location.column}`);
-  }
-  
   if (cleanSnippet) {
     traceParts.push('');
     traceParts.push('Code snippet:');
     traceParts.push(cleanSnippet.trim());
   }
 
+  if (location) {
+    traceParts.push('\n');
+    traceParts.push(`Location: ${location.file}:${location.line}:${location.column}`);
+  }
+
   const trace = traceParts.filter(Boolean).join('\n') || undefined;
 
   return { message, trace };
+}
+
+/**
+ * Merges multiple errors into a single error object.
+ * Only keeps the first error message, but merges all trace parts.
+ */
+function mergeErrors(
+  errors: TestError[],
+  location?: { file: string; line: number; column: number }
+): { message?: string; trace?: string } {
+  if (errors.length === 0) {
+    return {};
+  }
+  
+  if (errors.length === 1) {
+    return formatErrorForServer(errors[0], location);
+  }
+
+  const traceParts: string[] = [];
+  let firstMessage: string | undefined;
+
+  errors.forEach((error, index) => {
+    const formatted = formatErrorForServer(error, index === 0 ? location : undefined);
+    
+    // Only save the first error message
+    if (index === 0 && formatted.message) {
+      firstMessage = formatted.message;
+    }
+    
+    if (formatted.trace) {
+      if (index > 0) {
+        traceParts.push('\n' + '='.repeat(80));
+        traceParts.push(`Error ${index + 1}:`);
+        traceParts.push('='.repeat(80) + '\n');
+      }
+      traceParts.push(formatted.trace);
+    }
+  });
+
+  return {
+    message: firstMessage,
+    trace: traceParts.length > 0 ? traceParts.join('\n') : undefined,
+  };
+}
+
+/**
+ * Maps Playwright-style outcome strings to Proofy status enum values.
+ */
+function outcomeToStatus(outcome: ProofyTestResult['outcome']): ProofyResultStatus {
+  const statusMap: Record<ProofyTestResult['outcome'], ProofyResultStatus> = {
+    passed: ProofyResultStatus.PASSED,
+    failed: ProofyResultStatus.FAILED,
+    skipped: ProofyResultStatus.SKIPPED,
+    timedOut: ProofyResultStatus.BROKEN,
+    interrupted: ProofyResultStatus.BROKEN,
+  };
+  return statusMap[outcome];
 }
 
 /**
@@ -133,14 +190,14 @@ export class ProofyPlaywrightReporter implements Reporter {
   }
 
   onTestBegin(test: TestCase, result: TestResult) {
-    void test;
     void result;
+    void test;
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
     if (!this.dispatcher) return;
-    const outcome = result.status === 'skipped' ? 'skipped' : (result.status === 'timedOut' ? 'timedOut' : (result.status === 'interrupted' ? 'interrupted' : (result.status === 'passed' ? 'passed' : 'failed')));
-    const loc = test.location;
+    let outcome: ProofyTestResult['outcome'] = result.status
+     const loc = test.location;
     
     // Build the test path by traversing the parent chain
     const { relativeFile, pathComponents } = buildTestPath(test, this.baseDir);
@@ -148,9 +205,65 @@ export class ProofyPlaywrightReporter implements Reporter {
     const hash = crypto.createHash('sha256').update(pathString).digest('hex');
     const testIdentifier = hash.substring(0, 16);
 
-    console.log('test', test);
-    console.log('result', result);
+    // Check for skip/fail annotations
+    type Annotation = { type: string; description?: string };
+    const skipAnnotation = (test.annotations as Annotation[]).find(a => a.type === 'skip');
+    const failAnnotation = (test.annotations as Annotation[]).find(a => a.type === 'fail');
     
+    // Build error object by merging all errors from the result
+    // Use result.errors array if available, otherwise fallback to result.error
+    const resultErrors = (result as any).errors as TestError[] | undefined;
+    const errorsToProcess = resultErrors && resultErrors.length > 0 
+      ? resultErrors 
+      : result.error 
+        ? [result.error] 
+        : [];
+    
+    let error: { message?: string; trace?: string } | undefined = errorsToProcess.length > 0
+      ? mergeErrors(errorsToProcess, loc)
+      : undefined;
+    
+    // Handle skip annotation
+    if (skipAnnotation && skipAnnotation.description) {
+      if (!error) {
+        error = { message: skipAnnotation.description };
+      } else {
+        error.message = skipAnnotation.description + (error.message ? '\n\n' + error.message : '');
+      }
+    }
+
+    // Handle fail annotation - override outcome to failed
+    if (failAnnotation) {
+      const originalStatus = result.status;
+      
+      // If test was expected to fail but passed, add appropriate error message
+      if (originalStatus === 'passed') {
+        outcome = 'failed';
+        const expectedToFailMessage = 'Expected to fail, but passed.';
+        if (!error) {
+          error = { message: expectedToFailMessage };
+        } else {
+          error.message = expectedToFailMessage + (error.message ? '\n\n' + error.message : '');
+        }
+        
+        // Add fail annotation description if present
+        if (failAnnotation.description) {
+          error.message = error.message + '\n\nFail annotation: ' + failAnnotation.description;
+        }
+      } else {
+        // Test actually failed as expected, just add the annotation description
+        outcome = 'passed';
+        if (failAnnotation.description) {
+          if (!error) {
+            error = { message: failAnnotation.description };
+          } else {
+            error.message = failAnnotation.description + (error.message ? '\n\n' + error.message : '');
+          }
+        }
+      }
+    }
+    
+
     // Playwright provides duration (ms). We may not have exact timestamps; approximate startedAt using duration.
     const endedAt = new Date().toISOString();
     const startedAt = new Date(Date.now() - result.duration).toISOString();
@@ -163,11 +276,12 @@ export class ProofyPlaywrightReporter implements Reporter {
       line: loc?.line,
       column: loc?.column,
       outcome,
+      status: outcomeToStatus(outcome),
       durationMs: result.duration,
       retry: result.retry,
       startedAt,
       endedAt: ['passed', 'failed', 'timedOut', 'interrupted', 'skipped'].includes(outcome) ? endedAt : undefined,
-      error: result.error ? formatErrorForServer(result.error, loc) : undefined,
+      error,
       stdout: (result.stdout || []).map(String),
       stderr: (result.stderr || []).map(String),
       annotations: test.annotations as unknown as Record<string, unknown>,
