@@ -1,18 +1,33 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProofyDispatcher } from '../dispatcher';
 import { ProofyClient } from '../httpClient';
 import type { ProofyConfig, ProofyTestResult } from '../types';
 import { ProofyResultStatus } from '../types';
+import type { ProofyPublisher } from '../publishers/types';
 
 // Mock the ProofyClient
 vi.mock('../httpClient', () => {
   return {
-    ProofyClient: vi.fn().mockImplementation(function() {
+    ProofyClient: vi.fn().mockImplementation(function () {
       return {
         beginRun: vi.fn(),
-        sendTestResult: vi.fn(),
+        createTestResult: vi.fn(),
+        updateTestResult: vi.fn(),
         endRun: vi.fn(),
         uploadArtifact: vi.fn(),
+      };
+    }),
+  };
+});
+
+// Mock publishers
+vi.mock('../publishers', () => {
+  return {
+    createPublisher: vi.fn(() => {
+      return {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
       };
     }),
   };
@@ -36,10 +51,6 @@ describe('ProofyDispatcher', () => {
     });
     // Get the mocked client instance
     mockClient = (ProofyClient as any).mock.results[0].value;
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   describe('constructor', () => {
@@ -119,160 +130,209 @@ describe('ProofyDispatcher', () => {
         '[ProofyDispatcher] beginRun failed',
         expect.any(Error)
       );
-    });
-
-    it('should flush pending results after run starts', async () => {
-      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockResolvedValue({ resultId: '100' });
-
-      const result: ProofyTestResult = {
-        id: 'test-1',
-        title: 'Test A',
-        path: 'suite/Test A',
-        testIdentifier: 'suite/Test A',
-        outcome: 'passed',
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
-        retry: 0,
-      };
-
-      // Queue result before run starts
-      dispatcher.sendResult(result);
-
-      // Start run - should flush pending
-      await dispatcher.startRun();
-      await dispatcher.flush();
-
-      expect(mockClient.sendTestResult).toHaveBeenCalledWith('42', result);
+      consoleWarnSpy.mockRestore();
     });
   });
 
-  describe('sendResult', () => {
-    it('should queue results when run not started', () => {
+  describe('onTestBegin', () => {
+    it('should store test result in context', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
+      };
+      dispatcher.setPublisher(mockPublisher);
+
       const result: ProofyTestResult = {
         id: 'test-1',
         title: 'Test A',
         path: 'suite/Test A',
-        testIdentifier: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
         outcome: 'passed',
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
+        status: ProofyResultStatus.IN_PROGRESS,
+        durationMs: 0,
         retry: 0,
+        startedAt: '2024-01-01T12:00:00Z',
       };
 
-      dispatcher.sendResult(result);
+      await dispatcher.onTestBegin(result);
 
-      // Result should be queued, not sent yet
-      expect(mockClient.sendTestResult).not.toHaveBeenCalled();
+      // Verify publisher was called
+      expect(mockPublisher.onTestBegin).toHaveBeenCalledWith(result);
     });
 
-    it('should send results immediately when run is started', async () => {
-      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockResolvedValue({ resultId: '100' });
-
-      await dispatcher.startRun();
+    it('should handle missing publisher gracefully', async () => {
+      const d = new ProofyDispatcher(mockConfig);
+      // Don't set publisher
 
       const result: ProofyTestResult = {
         id: 'test-1',
         title: 'Test A',
         path: 'suite/Test A',
-        testIdentifier: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
         outcome: 'passed',
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
+        status: ProofyResultStatus.IN_PROGRESS,
+        durationMs: 0,
         retry: 0,
       };
 
-      dispatcher.sendResult(result);
-      await dispatcher.flush();
+      // Should not throw
+      await expect(d.onTestBegin(result)).resolves.not.toThrow();
+    });
+  });
 
-      expect(mockClient.sendTestResult).toHaveBeenCalledWith('42', result);
+  describe('onTestEnd', () => {
+    it('should merge with initial result from context', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
+      };
+      dispatcher.setPublisher(mockPublisher);
+
+      const initialResult: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test A',
+        path: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.IN_PROGRESS,
+        durationMs: 0,
+        retry: 0,
+        startedAt: '2024-01-01T12:00:00Z',
+        annotations: { skip: false },
+        parameters: { browser: 'chrome' },
+      };
+
+      const finalResult: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test A',
+        path: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
+        durationMs: 150,
+        retry: 0,
+        endedAt: '2024-01-01T12:00:00.150Z',
+        stdout: ['log message'],
+      };
+
+      await dispatcher.onTestBegin(initialResult);
+      await dispatcher.onTestEnd(finalResult);
+
+      // Verify publisher.onTestEnd received merged result
+      expect(mockPublisher.onTestEnd).toHaveBeenCalledWith({
+        ...initialResult,
+        ...finalResult,
+        // These should come from initial result (not overridden by undefined)
+        annotations: { skip: false },
+        parameters: { browser: 'chrome' },
+      });
     });
 
-    it('should handle send errors gracefully', async () => {
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockRejectedValueOnce(new Error('Send failed'));
-
-      await dispatcher.startRun();
+    it('should handle test end without begin', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
+      };
+      dispatcher.setPublisher(mockPublisher);
 
       const result: ProofyTestResult = {
         id: 'test-1',
         title: 'Test A',
         path: 'suite/Test A',
-        testIdentifier: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
         outcome: 'passed',
         status: ProofyResultStatus.PASSED,
         durationMs: 100,
         retry: 0,
       };
 
-      dispatcher.sendResult(result);
-      await dispatcher.flush();
+      await dispatcher.onTestEnd(result);
 
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        '[ProofyDispatcher] sendTestResult failed',
-        expect.any(Error)
-      );
+      // Should pass result as-is (no merge)
+      expect(mockPublisher.onTestEnd).toHaveBeenCalledWith(result);
+    });
+
+    it('should clear test from context after onTestEnd', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
+      };
+      dispatcher.setPublisher(mockPublisher);
+
+      const initialResult: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test A',
+        path: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.IN_PROGRESS,
+        durationMs: 0,
+        retry: 0,
+        startedAt: '2024-01-01T12:00:00Z',
+      };
+
+      const finalResult: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test A',
+        path: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
+        durationMs: 100,
+        retry: 0,
+      };
+
+      await dispatcher.onTestBegin(initialResult);
+      await dispatcher.onTestEnd(finalResult);
+
+      // Call onTestEnd again with same identifier
+      await dispatcher.onTestEnd(finalResult);
+
+      // Second call should not merge (context was cleared)
+      expect(mockPublisher.onTestEnd).toHaveBeenCalledTimes(2);
+      expect(mockPublisher.onTestEnd).toHaveBeenNthCalledWith(2, finalResult);
+    });
+
+    it('should handle missing publisher gracefully', async () => {
+      const d = new ProofyDispatcher(mockConfig);
+      // Don't set publisher
+
+      const result: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test A',
+        path: 'suite/Test A',
+        testIdentifier: 'test-identifier-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
+        durationMs: 100,
+        retry: 0,
+      };
+
+      // Should not throw
+      await expect(d.onTestEnd(result)).resolves.not.toThrow();
     });
   });
 
   describe('flush', () => {
-    it('should wait for all in-flight requests', async () => {
-      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockImplementation(
-        () => new Promise(resolve => setTimeout(() => resolve({ resultId: '100' }), 100))
-      );
-
-      await dispatcher.startRun();
-
-      const results: ProofyTestResult[] = Array.from({ length: 5 }, (_, i) => ({
-        id: `test-${i}`,
-        title: `Test ${i}`,
-        path: `suite/Test ${i}`,
-        testIdentifier: `suite/Test ${i}`,
-        outcome: 'passed' as const,
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
-        retry: 0,
-      }));
-
-      results.forEach(r => dispatcher.sendResult(r));
-
-      await dispatcher.flush();
-
-      expect(mockClient.sendTestResult).toHaveBeenCalledTimes(5);
-    });
-
     it('should handle empty flush', async () => {
       await expect(dispatcher.flush()).resolves.not.toThrow();
     });
 
-    it('should clear in-flight promises after flush', async () => {
-      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockResolvedValue({ resultId: '100' });
+    it('should call publisher flush', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
+      };
+      dispatcher.setPublisher(mockPublisher);
 
-      await dispatcher.startRun();
+      await dispatcher.onRunEnd();
 
-      dispatcher.sendResult({
-        id: 'test-1',
-        title: 'Test A',
-        path: 'suite/Test A',
-        testIdentifier: 'suite/Test A',
-        outcome: 'passed',
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
-        retry: 0,
-      });
-
-      await dispatcher.flush();
-
-      // Second flush should be instant (nothing to wait for)
-      const startTime = Date.now();
-      await dispatcher.flush();
-      const elapsed = Date.now() - startTime;
-
-      expect(elapsed).toBeLessThan(50); // Should be nearly instant
+      expect(mockPublisher.flush).toHaveBeenCalled();
     });
   });
 
@@ -289,30 +349,6 @@ describe('ProofyDispatcher', () => {
       expect(mockClient.endRun).toHaveBeenCalledWith('42', {
         finishedAt: '2024-01-01T13:00:00Z',
       });
-    });
-
-    it('should flush before ending run', async () => {
-      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockResolvedValue({ resultId: '100' });
-      mockClient.endRun.mockResolvedValueOnce(undefined);
-
-      await dispatcher.startRun();
-
-      dispatcher.sendResult({
-        id: 'test-1',
-        title: 'Test A',
-        path: 'suite/Test A',
-        testIdentifier: 'suite/Test A',
-        outcome: 'passed',
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
-        retry: 0,
-      });
-
-      await dispatcher.endRun();
-
-      expect(mockClient.sendTestResult).toHaveBeenCalled();
-      expect(mockClient.endRun).toHaveBeenCalled();
     });
 
     it('should not call endRun if run not started', async () => {
@@ -345,158 +381,139 @@ describe('ProofyDispatcher', () => {
         '[ProofyDispatcher] endRun failed',
         expect.any(Error)
       );
+      consoleWarnSpy.mockRestore();
     });
   });
 
-  describe('concurrency control', () => {
-    it('should respect max concurrency limit', async () => {
-      const configWithLowConcurrency: ProofyConfig = {
-        ...mockConfig,
-        concurrency: 2,
+  describe('onRunEnd', () => {
+    it('should call publisher flush before ending run', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
       };
-      const d = new ProofyDispatcher(configWithLowConcurrency);
-      
-      // Get the new mocked client
-      const client = (ProofyClient as any).mock.results[(ProofyClient as any).mock.results.length - 1].value;
-      
-      client.beginRun.mockResolvedValueOnce({ runId: '42' });
+      dispatcher.setPublisher(mockPublisher);
 
-      let activeCount = 0;
-      let maxConcurrent = 0;
+      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
+      mockClient.endRun.mockResolvedValueOnce(undefined);
 
-      client.sendTestResult.mockImplementation(() => {
-        activeCount++;
-        maxConcurrent = Math.max(maxConcurrent, activeCount);
-        return new Promise(resolve => {
-          setTimeout(() => {
-            activeCount--;
-            resolve({ resultId: '100' });
-          }, 50);
-        });
+      await dispatcher.startRun();
+      await dispatcher.onRunEnd({ finishedAt: '2024-01-01T13:00:00Z' });
+
+      expect(mockPublisher.flush).toHaveBeenCalled();
+      expect(mockClient.endRun).toHaveBeenCalledWith('42', {
+        finishedAt: '2024-01-01T13:00:00Z',
       });
-
-      await d.startRun();
-
-      // Send 10 results
-      const results = Array.from({ length: 10 }, (_, i) => ({
-        id: `test-${i}`,
-        title: `Test ${i}`,
-        path: `suite/Test ${i}`,
-        testIdentifier: `suite/Test ${i}`,
-        outcome: 'passed' as const,
-        status: ProofyResultStatus.PASSED,
-        durationMs: 100,
-        retry: 0,
-      }));
-
-      results.forEach(r => d.sendResult(r));
-
-      await d.flush();
-
-      // With concurrency 2, max concurrent should never exceed 2
-      expect(maxConcurrent).toBeLessThanOrEqual(2);
-      expect(client.sendTestResult).toHaveBeenCalledTimes(10);
     });
 
-    it('should queue requests when at max concurrency', async () => {
-      const configWithLowConcurrency: ProofyConfig = {
-        ...mockConfig,
-        concurrency: 1,
+    it('should handle publisher flush errors gracefully', async () => {
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn().mockRejectedValue(new Error('Flush failed')),
       };
-      const d = new ProofyDispatcher(configWithLowConcurrency);
-      
-      const client = (ProofyClient as any).mock.results[(ProofyClient as any).mock.results.length - 1].value;
-      
-      client.beginRun.mockResolvedValueOnce({ runId: '42' });
+      dispatcher.setPublisher(mockPublisher);
 
-      const callOrder: number[] = [];
-      client.sendTestResult.mockImplementation((runId: string, result: ProofyTestResult) => {
-        const id = parseInt(result.id.split('-')[1]);
-        callOrder.push(id);
-        return Promise.resolve({ resultId: '100' });
-      });
+      mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
+      mockClient.endRun.mockResolvedValueOnce(undefined);
 
-      await d.startRun();
+      await dispatcher.startRun();
+      await dispatcher.onRunEnd();
 
-      // Send results sequentially due to concurrency 1
-      for (let i = 0; i < 5; i++) {
-        d.sendResult({
-          id: `test-${i}`,
-          title: `Test ${i}`,
-          path: `suite/Test ${i}`,
-          testIdentifier: `suite/Test ${i}`,
-          outcome: 'passed',
-          status: ProofyResultStatus.PASSED,
-          durationMs: 100,
-          retry: 0,
-        });
-      }
-
-      await d.flush();
-
-      // All should be called in order
-      expect(callOrder).toEqual([0, 1, 2, 3, 4]);
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        '[ProofyDispatcher] publisher.flush failed',
+        expect.any(Error)
+      );
+      // Should still call endRun
+      expect(mockClient.endRun).toHaveBeenCalled();
+      consoleWarnSpy.mockRestore();
     });
   });
 
   describe('full workflow', () => {
-    it('should handle complete run lifecycle', async () => {
+    it('should handle complete run lifecycle with context merge', async () => {
+      const mockPublisher: ProofyPublisher = {
+        onTestBegin: vi.fn(),
+        onTestEnd: vi.fn(),
+        flush: vi.fn(),
+      };
+      dispatcher.setPublisher(mockPublisher);
+
       mockClient.beginRun.mockResolvedValueOnce({ runId: '42' });
-      mockClient.sendTestResult.mockResolvedValue({ resultId: '100' });
       mockClient.endRun.mockResolvedValueOnce(undefined);
 
       // Start run
-      await dispatcher.startRun({
+      await dispatcher.onRunBegin({
         name: 'Integration Test',
         runAttributes: { ci: 'github' },
       });
 
-      // Send multiple results
-      const results: ProofyTestResult[] = [
-        {
-          id: 'test-1',
-          title: 'Test Passed',
-          path: 'suite/Test Passed',
-          testIdentifier: 'suite/Test Passed',
-          outcome: 'passed',
-          status: ProofyResultStatus.PASSED,
-          durationMs: 100,
-          retry: 0,
-        },
-        {
-          id: 'test-2',
-          title: 'Test Failed',
-          path: 'suite/Test Failed',
-          testIdentifier: 'suite/Test Failed',
-          outcome: 'failed',
-          status: ProofyResultStatus.FAILED,
-          durationMs: 200,
-          retry: 1,
-          error: { message: 'Failed' },
-        },
-        {
-          id: 'test-3',
-          title: 'Test Skipped',
-          path: 'suite/Test Skipped',
-          testIdentifier: 'suite/Test Skipped',
-          outcome: 'skipped',
-          status: ProofyResultStatus.SKIPPED,
-          durationMs: 0,
-          retry: 0,
-        },
-      ];
+      // Test 1: with begin + end
+      const test1Begin: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test Passed',
+        path: 'suite/Test Passed',
+        testIdentifier: 'test-id-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.IN_PROGRESS,
+        durationMs: 0,
+        retry: 0,
+        startedAt: '2024-01-01T12:00:00Z',
+        annotations: { browser: 'chrome' },
+      };
 
-      results.forEach(r => dispatcher.sendResult(r));
+      const test1End: ProofyTestResult = {
+        id: 'test-1',
+        title: 'Test Passed',
+        path: 'suite/Test Passed',
+        testIdentifier: 'test-id-1',
+        outcome: 'passed',
+        status: ProofyResultStatus.PASSED,
+        durationMs: 100,
+        retry: 0,
+        endedAt: '2024-01-01T12:00:00.100Z',
+        stdout: ['test output'],
+      };
+
+      await dispatcher.onTestBegin(test1Begin);
+      await dispatcher.onTestEnd(test1End);
+
+      // Test 2: only end (no begin)
+      const test2: ProofyTestResult = {
+        id: 'test-2',
+        title: 'Test Failed',
+        path: 'suite/Test Failed',
+        testIdentifier: 'test-id-2',
+        outcome: 'failed',
+        status: ProofyResultStatus.FAILED,
+        durationMs: 200,
+        retry: 1,
+        error: { message: 'Failed' },
+      };
+
+      await dispatcher.onTestEnd(test2);
 
       // End run
-      await dispatcher.endRun({
+      await dispatcher.onRunEnd({
         finishedAt: '2024-01-01T13:00:00Z',
       });
 
-      expect(mockClient.beginRun).toHaveBeenCalledTimes(1);
-      expect(mockClient.sendTestResult).toHaveBeenCalledTimes(3);
+      // Verify calls
+      expect(mockPublisher.onTestBegin).toHaveBeenCalledTimes(1);
+      expect(mockPublisher.onTestEnd).toHaveBeenCalledTimes(2);
+
+      // Verify first test got merged data
+      expect(mockPublisher.onTestEnd).toHaveBeenNthCalledWith(1, {
+        ...test1Begin,
+        ...test1End,
+      });
+
+      // Verify second test passed as-is
+      expect(mockPublisher.onTestEnd).toHaveBeenNthCalledWith(2, test2);
+
+      expect(mockPublisher.flush).toHaveBeenCalled();
       expect(mockClient.endRun).toHaveBeenCalledTimes(1);
     });
   });
 });
-

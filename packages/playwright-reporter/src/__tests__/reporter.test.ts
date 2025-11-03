@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { ProofyPlaywrightReporter } from '../reporter';
 import type { FullConfig, Suite, TestCase, TestResult, TestError } from '@playwright/test/reporter';
-import { resolveProofyConfig, assertValidConfig, ProofyDispatcher } from 'proofy-commons-js';
+import { resolveProofyConfig, assertValidConfig, ProofyResultStatus } from 'proofy-commons-js';
+import { ProofyDispatcher } from 'proofy-commons-js/dispatcher';
 
 // Mock proofy-commons-js
 const mockDispatcher = {
-  startRun: vi.fn().mockResolvedValue(undefined),
-  sendResult: vi.fn(),
-  endRun: vi.fn().mockResolvedValue(undefined),
+  onRunBegin: vi.fn().mockResolvedValue(undefined),
+  onTestBegin: vi.fn().mockResolvedValue(undefined),
+  onTestEnd: vi.fn().mockResolvedValue(undefined),
+  onRunEnd: vi.fn().mockResolvedValue(undefined),
 };
 
 vi.mock('proofy-commons-js', async (importOriginal) => {
@@ -21,21 +23,25 @@ vi.mock('proofy-commons-js', async (importOriginal) => {
       mode: 'live',
     })),
     assertValidConfig: vi.fn(),
-    ProofyDispatcher: vi.fn(function(this: any) {
-      return mockDispatcher;
-    }),
   };
 });
+
+vi.mock('proofy-commons-js/dispatcher', () => ({
+  ProofyDispatcher: vi.fn(function (this: any) {
+    return mockDispatcher;
+  }),
+}));
 
 describe('ProofyPlaywrightReporter', () => {
   let reporter: ProofyPlaywrightReporter;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockDispatcher.startRun.mockResolvedValue(undefined);
-    mockDispatcher.sendResult.mockClear();
-    mockDispatcher.endRun.mockResolvedValue(undefined);
-    
+    mockDispatcher.onRunBegin.mockResolvedValue(undefined);
+    mockDispatcher.onTestBegin.mockResolvedValue(undefined);
+    mockDispatcher.onTestEnd.mockResolvedValue(undefined);
+    mockDispatcher.onRunEnd.mockResolvedValue(undefined);
+
     reporter = new ProofyPlaywrightReporter({
       endpoint: 'https://api.test.com',
       token: 'test-token',
@@ -83,7 +89,7 @@ describe('ProofyPlaywrightReporter', () => {
       });
       expect(assertValidConfig).toHaveBeenCalled();
       expect(ProofyDispatcher).toHaveBeenCalled();
-      expect(mockDispatcher.startRun).toHaveBeenCalled();
+      expect(mockDispatcher.onRunBegin).toHaveBeenCalled();
     });
 
     it('should detect rootDir from config', () => {
@@ -96,7 +102,7 @@ describe('ProofyPlaywrightReporter', () => {
       reporter.onBegin(mockConfig, mockSuite);
 
       // Verify it initialized without errors
-      expect(mockDispatcher.startRun).toHaveBeenCalled();
+      expect(mockDispatcher.onRunBegin).toHaveBeenCalled();
     });
 
     it('should fall back to process.cwd() if no rootDir', () => {
@@ -105,7 +111,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onBegin(mockConfig, mockSuite);
 
-      expect(mockDispatcher.startRun).toHaveBeenCalled();
+      expect(mockDispatcher.onRunBegin).toHaveBeenCalled();
     });
   });
 
@@ -145,9 +151,9 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
-          id: 'test-1',
+          id: 'test-1:0', // id includes retry count
           title: 'should pass',
           outcome: 'passed',
           durationMs: 1234,
@@ -187,9 +193,9 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
-          id: 'test-2',
+          id: 'test-2:1', // id includes retry count
           title: 'should fail',
           outcome: 'failed',
           durationMs: 500,
@@ -228,7 +234,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           outcome: 'skipped',
         })
@@ -259,7 +265,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           outcome: 'timedOut',
           durationMs: 30000,
@@ -291,7 +297,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           outcome: 'interrupted',
         })
@@ -333,7 +339,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           attachments: [
             {
@@ -375,7 +381,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           file: 'src/components/Button.spec.ts',
           path: 'src/components/Button.spec.ts::test path',
@@ -432,7 +438,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           parameters: {
             browser: 'firefox',
@@ -444,26 +450,40 @@ describe('ProofyPlaywrightReporter', () => {
   });
 
   describe('onTestBegin', () => {
-    it('should log test ID', () => {
-      const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    it('should send initial test result to dispatcher', () => {
+      const mockConfig: FullConfig = {
+        rootDir: '/test/project',
+      } as any;
+      const mockSuite: Suite = {} as any;
+      reporter.onBegin(mockConfig, mockSuite);
 
       const mockTest: TestCase = {
         id: 'test-begin-1',
-        title: 'test',
-        location: { file: '/test.ts', line: 1, column: 1 },
+        title: 'Test A',
+        location: { file: '/test/project/src/test.spec.ts', line: 10, column: 5 },
+        parent: {
+          title: 'src/test.spec.ts',
+        } as any,
       } as any;
 
       const mockResult: TestResult = {
         status: 'passed',
         duration: 0,
         retry: 0,
+        startTime: new Date('2024-01-01T12:00:00Z'),
       } as any;
 
       reporter.onTestBegin(mockTest, mockResult);
 
-      expect(consoleLogSpy).toHaveBeenCalledWith('id', 'test-begin-1');
-
-      consoleLogSpy.mockRestore();
+      expect(mockDispatcher.onTestBegin).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'test-begin-1:0', // id includes retry count
+          title: 'Test A',
+          status: ProofyResultStatus.IN_PROGRESS,
+          durationMs: 0,
+          startedAt: expect.any(String),
+        })
+      );
     });
   });
 
@@ -491,7 +511,7 @@ describe('ProofyPlaywrightReporter', () => {
     it('should flush and end run', async () => {
       await reporter.onEnd();
 
-      expect(mockDispatcher.endRun).toHaveBeenCalledWith(
+      expect(mockDispatcher.onRunEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           finishedAt: expect.any(String),
         })
@@ -504,7 +524,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       await reporter.onEnd();
 
-      expect(mockDispatcher.endRun).toHaveBeenCalled();
+      expect(mockDispatcher.onRunEnd).toHaveBeenCalled();
 
       // Restore env
       if (originalEnv !== undefined) {
@@ -519,7 +539,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       await reporter.onEnd();
 
-      expect(mockDispatcher.endRun).toHaveBeenCalled();
+      expect(mockDispatcher.onRunEnd).toHaveBeenCalled();
     });
 
     it('should handle invalid PROOFY_END_TIMEOUT_MS', async () => {
@@ -527,7 +547,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       await reporter.onEnd();
 
-      expect(mockDispatcher.endRun).toHaveBeenCalled();
+      expect(mockDispatcher.onRunEnd).toHaveBeenCalled();
 
       delete process.env.PROOFY_END_TIMEOUT_MS;
     });
@@ -565,7 +585,7 @@ describe('ProofyPlaywrightReporter', () => {
 
       reporter.onTestEnd(mockTest, mockResult);
 
-      expect(mockDispatcher.sendResult).toHaveBeenCalledWith(
+      expect(mockDispatcher.onTestEnd).toHaveBeenCalledWith(
         expect.objectContaining({
           error: expect.objectContaining({
             message: 'Red text and green text',
@@ -576,4 +596,3 @@ describe('ProofyPlaywrightReporter', () => {
     });
   });
 });
-

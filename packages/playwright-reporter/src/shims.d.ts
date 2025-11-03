@@ -5,16 +5,16 @@ declare module '@playwright/test/reporter' {
     parent?: Suite;
     location?: { file: string; line: number; column: number };
   };
-  export type TestError = { 
-    message?: string; 
-    stack?: string; 
+  export type TestError = {
+    message?: string;
+    stack?: string;
     snippet?: string;
     location?: { file: string; column: number; line: number };
   };
-  export type TestAttachment = { 
-    name: string; 
-    contentType?: string; 
-    path?: string; 
+  export type TestAttachment = {
+    name: string;
+    contentType?: string;
+    path?: string;
     body?: Buffer;
   };
   export type TestStep = {
@@ -68,5 +68,3 @@ declare module '@playwright/test/reporter' {
     onEnd?(): void | Promise<void>;
   }
 }
-
-

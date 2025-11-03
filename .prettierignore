@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+*.min.js
+*.min.css
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+.git
+.vscode
+.idea
+

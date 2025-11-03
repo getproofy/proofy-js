@@ -1,7 +1,15 @@
-import type { FullConfig, Reporter, Suite, TestCase, TestError, TestResult } from '@playwright/test/reporter';
+import type {
+  FullConfig,
+  Reporter,
+  Suite,
+  TestCase,
+  TestError,
+  TestResult,
+} from '@playwright/test/reporter';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { resolveProofyConfig, assertValidConfig, ProofyDispatcher, ProofyResultStatus } from 'proofy-commons-js';
+import { resolveProofyConfig, assertValidConfig, ProofyResultStatus } from 'proofy-commons-js';
+import { ProofyDispatcher } from 'proofy-commons-js/dispatcher';
 import type { ProofyConfig, ProofyTestResult } from 'proofy-commons-js';
 
 function stripAnsi(input?: string): string | undefined {
@@ -22,17 +30,15 @@ function formatErrorForServer(
   const cleanSnippet = stripAnsi(rawError.snippet || '');
 
   // Brief summary
-  const message = cleanMessage
-    ? cleanMessage
-    : undefined;
+  const message = cleanMessage ? cleanMessage : undefined;
 
   // Detailed trace: stack + location info + code snippet
   const traceParts: string[] = [];
-  
+
   if (cleanStack) {
     traceParts.push(cleanStack.trim());
   }
-  
+
   if (cleanSnippet) {
     traceParts.push('');
     traceParts.push('Code snippet:');
@@ -60,7 +66,7 @@ function mergeErrors(
   if (errors.length === 0) {
     return {};
   }
-  
+
   if (errors.length === 1) {
     return formatErrorForServer(errors[0], location);
   }
@@ -70,12 +76,12 @@ function mergeErrors(
 
   errors.forEach((error, index) => {
     const formatted = formatErrorForServer(error, index === 0 ? location : undefined);
-    
+
     // Only save the first error message
     if (index === 0 && formatted.message) {
       firstMessage = formatted.message;
     }
-    
+
     if (formatted.trace) {
       if (index > 0) {
         traceParts.push('\n' + '='.repeat(80));
@@ -109,45 +115,63 @@ function outcomeToStatus(outcome: ProofyTestResult['outcome']): ProofyResultStat
 /**
  * Builds a path array from the TestCase by traversing its parent chain.
  * Returns: { relativeFile: string | undefined, pathComponents: string[] }
- * 
+ *
  * The path components include:
  * - Suite titles (from describe blocks)
  * - Test title
- * 
+ *
  * The relative file path is extracted from the file-level suite or test location.
  */
-function buildTestPath(test: TestCase, baseDir: string): { relativeFile?: string; pathComponents: string[] } {
+function buildTestPath(
+  test: TestCase,
+  baseDir: string
+): { relativeFile?: string; pathComponents: string[] } {
   const components: string[] = [];
   let relativeFile: string | undefined;
-  
+
   // Traverse up the parent chain
   let suite = test.parent;
   while (suite) {
-    // The file-level suite typically has _type === 'file' and title contains the file path
-    // or _requireFile points to the actual file
     if (suite.title) {
       const hasPathSeparators = suite.title.includes('/') || suite.title.includes('\\');
-      
+
       if (hasPathSeparators && !relativeFile) {
-        // This is likely the file-level suite - use its title as the file path
         relativeFile = suite.title;
       } else if (suite.parent && !hasPathSeparators) {
-        // This is a describe block - add to components
         components.unshift(suite.title);
       }
     }
     suite = suite.parent;
   }
-  
+
   // If we didn't find a file path from suite titles, try the test location
   if (!relativeFile && test.location?.file) {
     relativeFile = path.relative(baseDir, test.location.file).split(path.sep).join('/');
   }
-  
+
   // Add the test title
   components.push(test.title);
-  
+
   return { relativeFile, pathComponents: components };
+}
+
+/**
+ * Builds test identifier and common metadata from test case.
+ * This logic is shared between onTestBegin and onTestEnd to ensure consistency.
+ */
+function buildTestMetadata(test: TestCase, baseDir: string) {
+  const loc = test.location;
+  const { relativeFile, pathComponents } = buildTestPath(test, baseDir);
+  const pathString = [relativeFile, ...pathComponents].filter(Boolean).join('::');
+  const hash = crypto.createHash('sha256').update(pathString).digest('hex');
+  const testIdentifier = hash.substring(0, 16);
+
+  return {
+    testIdentifier,
+    pathString,
+    relativeFile,
+    loc,
+  };
 }
 
 export type ProofyPlaywrightReporterOptions = {
@@ -168,12 +192,13 @@ export class ProofyPlaywrightReporter implements Reporter {
     this.baseDir = process.cwd();
   }
 
-  onBegin(config: FullConfig, suite: Suite) {
-    const cfgAny = config as unknown as Record<string, unknown> | undefined;
-    const discoveredRoot = (cfgAny && (cfgAny as any).config && (cfgAny as any).config.rootDir)
-      || (cfgAny && (cfgAny as any).rootDir)
-      || (cfgAny && (cfgAny as any).configDir)
-      || process.cwd();
+  onBegin(config: FullConfig, _suite: Suite) {
+    const cfgAny = config as Record<string, unknown> | undefined;
+    const discoveredRoot =
+      (cfgAny && (cfgAny as any).config && (cfgAny as any).config.rootDir) ||
+      (cfgAny && (cfgAny as any).rootDir) ||
+      (cfgAny && (cfgAny as any).configDir) ||
+      process.cwd();
     if (typeof discoveredRoot === 'string' && discoveredRoot) {
       this.baseDir = discoveredRoot;
     }
@@ -184,45 +209,77 @@ export class ProofyPlaywrightReporter implements Reporter {
       runAttributes: this.options.runAttributes,
     });
     assertValidConfig(resolved);
-    this.dispatcher = new ProofyDispatcher(resolved, { framework: 'playwright', runName: 'Playwright Test Run' });
-    const p = this.dispatcher.startRun().catch(() => undefined);
+    this.dispatcher = new ProofyDispatcher(resolved, {
+      framework: 'playwright',
+      runName: 'Playwright Test Run',
+    });
+    const p = this.dispatcher.onRunBegin().catch(() => undefined);
     this.inflight.push(p);
   }
 
   onTestBegin(test: TestCase, result: TestResult) {
-    void result;
-    void test;
+    if (!this.dispatcher) return;
+
+    const { testIdentifier, pathString, relativeFile, loc } = buildTestMetadata(test, this.baseDir);
+
+    // Get start time
+    const startWallTime = (result as any).startWallTime;
+    const startTimeMs =
+      typeof startWallTime === 'number'
+        ? startWallTime
+        : result.startTime instanceof Date
+          ? result.startTime.getTime()
+          : undefined;
+    const startedAt = Number.isFinite(startTimeMs)
+      ? new Date(startTimeMs as number).toISOString()
+      : new Date().toISOString();
+
+    // Create initial payload - dispatcher will store this in context
+    const payload: ProofyTestResult = {
+      id: `${test.id}:${result.retry}`,
+      title: test.title,
+      path: pathString,
+      testIdentifier,
+      file: relativeFile,
+      line: loc?.line,
+      column: loc?.column,
+      outcome: 'passed', // temporary, will be updated on end
+      status: ProofyResultStatus.IN_PROGRESS,
+      durationMs: 0,
+      retry: result.retry,
+      startedAt,
+      endedAt: undefined,
+      error: undefined,
+      stdout: [],
+      stderr: [],
+      annotations: test.annotations as unknown as Record<string, unknown>,
+      parameters: test.project?.metadata as Record<string, unknown>,
+      attachments: [],
+    };
+
+    void this.dispatcher.onTestBegin(payload).catch(() => undefined);
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
     if (!this.dispatcher) return;
-    let outcome: ProofyTestResult['outcome'] = result.status
-     const loc = test.location;
-    
-    // Build the test path by traversing the parent chain
-    const { relativeFile, pathComponents } = buildTestPath(test, this.baseDir);
-    const pathString = [relativeFile, ...pathComponents].filter(Boolean).join('::');
-    const hash = crypto.createHash('sha256').update(pathString).digest('hex');
-    const testIdentifier = hash.substring(0, 16);
+    let outcome: ProofyTestResult['outcome'] = result.status;
+
+    const { testIdentifier, pathString, relativeFile, loc } = buildTestMetadata(test, this.baseDir);
 
     // Check for skip/fail annotations
     type Annotation = { type: string; description?: string };
-    const skipAnnotation = (test.annotations as Annotation[]).find(a => a.type === 'skip');
-    const failAnnotation = (test.annotations as Annotation[]).find(a => a.type === 'fail');
-    
+    const skipAnnotation = (test.annotations as Annotation[]).find((a) => a.type === 'skip');
+    const failAnnotation = (test.annotations as Annotation[]).find((a) => a.type === 'fail');
+
     // Build error object by merging all errors from the result
     // Use result.errors array if available, otherwise fallback to result.error
     const resultErrors = (result as any).errors as TestError[] | undefined;
-    const errorsToProcess = resultErrors && resultErrors.length > 0 
-      ? resultErrors 
-      : result.error 
-        ? [result.error] 
-        : [];
-    
-    let error: { message?: string; trace?: string } | undefined = errorsToProcess.length > 0
-      ? mergeErrors(errorsToProcess, loc)
-      : undefined;
-    
+    const errorsToProcess =
+      resultErrors && resultErrors.length > 0 ? resultErrors : result.error ? [result.error] : [];
+
+    let error: { message?: string; trace?: string } | undefined =
+      errorsToProcess.length > 0 ? mergeErrors(errorsToProcess, loc) : undefined;
+
     // Handle skip annotation
     if (skipAnnotation && skipAnnotation.description) {
       if (!error) {
@@ -235,7 +292,7 @@ export class ProofyPlaywrightReporter implements Reporter {
     // Handle fail annotation - override outcome to failed
     if (failAnnotation) {
       const originalStatus = result.status;
-      
+
       // If test was expected to fail but passed, add appropriate error message
       if (originalStatus === 'passed') {
         outcome = 'failed';
@@ -245,7 +302,7 @@ export class ProofyPlaywrightReporter implements Reporter {
         } else {
           error.message = expectedToFailMessage + (error.message ? '\n\n' + error.message : '');
         }
-        
+
         // Add fail annotation description if present
         if (failAnnotation.description) {
           error.message = error.message + '\n\nFail annotation: ' + failAnnotation.description;
@@ -257,18 +314,32 @@ export class ProofyPlaywrightReporter implements Reporter {
           if (!error) {
             error = { message: failAnnotation.description };
           } else {
-            error.message = failAnnotation.description + (error.message ? '\n\n' + error.message : '');
+            error.message =
+              failAnnotation.description + (error.message ? '\n\n' + error.message : '');
           }
         }
       }
     }
-    
-
-    // Playwright provides duration (ms). We may not have exact timestamps; approximate startedAt using duration.
-    const endedAt = new Date().toISOString();
-    const startedAt = new Date(Date.now() - result.duration).toISOString();
+    const startWallTime = (result as any).startWallTime;
+    const startTimeMs =
+      typeof startWallTime === 'number'
+        ? startWallTime
+        : result.startTime instanceof Date
+          ? result.startTime.getTime()
+          : undefined;
+    const startedAt = Number.isFinite(startTimeMs)
+      ? new Date(startTimeMs as number).toISOString()
+      : new Date(Date.now() - result.duration).toISOString();
+    const hasFinalOutcome = ['passed', 'failed', 'timedOut', 'interrupted', 'skipped'].includes(
+      outcome
+    );
+    const endedAt = hasFinalOutcome
+      ? Number.isFinite(startTimeMs)
+        ? new Date((startTimeMs as number) + result.duration).toISOString()
+        : new Date().toISOString()
+      : undefined;
     const payload: ProofyTestResult = {
-      id: test.id,
+      id: `${test.id}:${result.retry}`,
       title: test.title,
       path: pathString,
       testIdentifier: testIdentifier,
@@ -280,18 +351,17 @@ export class ProofyPlaywrightReporter implements Reporter {
       durationMs: result.duration,
       retry: result.retry,
       startedAt,
-      endedAt: ['passed', 'failed', 'timedOut', 'interrupted', 'skipped'].includes(outcome) ? endedAt : undefined,
+      endedAt,
       error,
       stdout: (result.stdout || []).map(String),
       stderr: (result.stderr || []).map(String),
       annotations: test.annotations as unknown as Record<string, unknown>,
       parameters: test.project?.metadata as Record<string, unknown>,
       attachments: (result.attachments || [])
-        .filter(a => a.name !== 'error-context')
-        .map(a => ({ name: a.name, contentType: a.contentType, path: a.path })),
+        .filter((a) => a.name !== 'error-context')
+        .map((a) => ({ name: a.name, contentType: a.contentType, path: a.path })),
     };
-    // sendResult is fire-and-forget; dispatcher handles queuing and errors
-    this.dispatcher.sendResult(payload);
+    void this.dispatcher.onTestEnd(payload).catch(() => undefined);
   }
 
   onError(error: TestError) {
@@ -300,11 +370,14 @@ export class ProofyPlaywrightReporter implements Reporter {
 
   onEnd() {
     const timeoutMsEnv = Number(process.env.PROOFY_END_TIMEOUT_MS);
-    const timeoutMs = Number.isFinite(timeoutMsEnv) && timeoutMsEnv > 0 ? Math.floor(timeoutMsEnv) : 30000;
+    const timeoutMs =
+      Number.isFinite(timeoutMsEnv) && timeoutMsEnv > 0 ? Math.floor(timeoutMsEnv) : 30000;
     const done = Promise.allSettled(this.inflight).then(async () => {
       if (this.dispatcher) {
-        const endPromise = this.dispatcher.endRun({ finishedAt: new Date().toISOString() }).catch(() => undefined);
-        const timeoutPromise = new Promise<void>(resolve => setTimeout(resolve, timeoutMs));
+        const endPromise = this.dispatcher
+          .onRunEnd({ finishedAt: new Date().toISOString() })
+          .catch(() => undefined);
+        const timeoutPromise = new Promise<void>((resolve) => setTimeout(resolve, timeoutMs));
         await Promise.race([endPromise, timeoutPromise]);
       }
     });
@@ -312,4 +385,3 @@ export class ProofyPlaywrightReporter implements Reporter {
     return done;
   }
 }
-

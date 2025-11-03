@@ -18,6 +18,11 @@
       "import": "./dist/index.mjs",
       "require": "./dist/index.js",
       "types": "./dist/index.d.ts"
+    },
+    "./dispatcher": {
+      "import": "./dist/dispatcher.js",
+      "require": "./dist/dispatcher.js",
+      "types": "./dist/dispatcher.d.ts"
     }
   },
   "devDependencies": {

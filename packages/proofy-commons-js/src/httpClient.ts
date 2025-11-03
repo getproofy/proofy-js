@@ -28,7 +28,7 @@ function isRetriableStatus(status: number): boolean {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export class ProofyClient {
@@ -43,45 +43,52 @@ export class ProofyClient {
   private guessMimeType(filename: string): string {
     const ext = filename.toLowerCase().split('.').pop();
     const mimeMap: Record<string, string> = {
-      'txt': 'text/plain',
-      'html': 'text/html',
-      'htm': 'text/html',
-      'css': 'text/css',
-      'js': 'application/javascript',
-      'json': 'application/json',
-      'xml': 'application/xml',
-      'pdf': 'application/pdf',
-      'zip': 'application/zip',
-      'jpg': 'image/jpeg',
-      'jpeg': 'image/jpeg',
-      'png': 'image/png',
-      'gif': 'image/gif',
-      'webp': 'image/webp',
-      'svg': 'image/svg+xml',
-      'mp4': 'video/mp4',
-      'webm': 'video/webm',
-      'mp3': 'audio/mpeg',
-      'wav': 'audio/wav',
+      txt: 'text/plain',
+      html: 'text/html',
+      htm: 'text/html',
+      css: 'text/css',
+      js: 'application/javascript',
+      json: 'application/json',
+      xml: 'application/xml',
+      pdf: 'application/pdf',
+      zip: 'application/zip',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      svg: 'image/svg+xml',
+      mp4: 'video/mp4',
+      webm: 'video/webm',
+      mp3: 'audio/mpeg',
+      wav: 'audio/wav',
     };
-    return ext ? (mimeMap[ext] || 'application/octet-stream') : 'application/octet-stream';
+    return ext ? mimeMap[ext] || 'application/octet-stream' : 'application/octet-stream';
   }
 
   private async request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
     const url = joinUrl(this.config.endpoint, path);
     const headers: Record<string, string> = {
-      'Accept': 'application/json',
+      Accept: 'application/json',
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${this.config.token}`,
+      Authorization: `Bearer ${this.config.token}`,
     };
     const debug = String(process.env.PROOFY_DEBUG || '').toLowerCase();
     const isDebug = debug === '1' || debug === 'true' || debug === 'yes';
-    if (isDebug) {
-      // eslint-disable-next-line no-console
-      console.log('[ProofyClient]', 'request', method, url, body);
-    }
 
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      if (isDebug) {
+        // eslint-disable-next-line no-console
+        console.log(
+          '[ProofyClient]',
+          'request',
+          `attempt ${attempt + 1}/${this.maxRetries + 1}`,
+          method,
+          url,
+          body
+        );
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.defaultTimeoutMs);
       try {
@@ -95,12 +102,14 @@ export class ProofyClient {
 
         const contentType = res.headers.get('content-type') || '';
         const isJson = contentType.includes('application/json');
-        const data = isJson ? await res.json().catch(() => undefined) : await res.text().catch(() => undefined);
+        const data = isJson
+          ? await res.json().catch(() => undefined)
+          : await res.text().catch(() => undefined);
 
         if (!res.ok) {
           if (isRetriableStatus(res.status) && attempt < this.maxRetries) {
             const retryAfter = Number(res.headers.get('retry-after'));
-            const baseDelay = Math.min(1000 * (2 ** attempt), 4000);
+            const baseDelay = Math.min(1000 * 2 ** attempt, 4000);
             const delay = Number.isFinite(retryAfter) ? retryAfter * 1000 : baseDelay;
             await sleep(delay);
             continue;
@@ -116,7 +125,7 @@ export class ProofyClient {
         const message = String((err as Error)?.message || err);
         const isAbort = message.includes('AbortError');
         if (attempt < this.maxRetries && (isAbort || err instanceof TypeError)) {
-          await sleep(Math.min(1000 * (2 ** attempt), 4000));
+          await sleep(Math.min(1000 * 2 ** attempt, 4000));
           continue;
         }
         throw err;
@@ -135,7 +144,10 @@ export class ProofyClient {
           ? Number(payload.project)
           : undefined;
 
-    if (payload.project !== undefined && (!Number.isFinite(projectId) || !Number.isInteger(projectId))) {
+    if (
+      payload.project !== undefined &&
+      (!Number.isFinite(projectId) || !Number.isInteger(projectId))
+    ) {
       throw new Error('Invalid project: expected integer ID (number or numeric string)');
     }
 
@@ -143,32 +155,59 @@ export class ProofyClient {
       project_id: projectId,
       name: payload.name ?? 'Unnamed Run',
       started_at: payload.startedAt,
-      attributes: payload.runAttributes,
     };
+
+    if (payload.runAttributes !== undefined) {
+      body.attributes = payload.runAttributes;
+    }
+
     const res = await this.request<{ id: number; started_at: string }>('POST', '/v1/runs', body);
     return { runId: String(res.id) };
   }
 
-  async sendTestResult(runId: string, result: ProofyTestResult): Promise<{ resultId: string }> {
-    const isTerminal = ['passed', 'failed', 'timedOut', 'interrupted', 'skipped'].includes(result.outcome);
+  /**
+   * Create a test result (POST). Can be used for both complete results and initial IN_PROGRESS results.
+   *
+   * @param runId - The run ID
+   * @param result - Complete or partial test result
+   */
+  async createTestResult(
+    runId: string,
+    result: ProofyTestResult | Partial<ProofyTestResult>
+  ): Promise<{ resultId: string }> {
+    const isTerminal = result.outcome
+      ? ['passed', 'failed', 'timedOut', 'interrupted', 'skipped'].includes(result.outcome)
+      : false;
 
     // Determine timestamps
     const computedStartedAt = (() => {
       if (result.startedAt) return result.startedAt;
-      if (result.endedAt && Number.isFinite(result.durationMs)) {
+      if (
+        result.endedAt &&
+        typeof result.durationMs === 'number' &&
+        Number.isFinite(result.durationMs)
+      ) {
         const end = Date.parse(result.endedAt);
         if (Number.isFinite(end)) return new Date(end - result.durationMs).toISOString();
       }
       const now = Date.now();
-      const startMs = Number.isFinite(result.durationMs) ? now - result.durationMs : now;
+      const startMs =
+        typeof result.durationMs === 'number' && Number.isFinite(result.durationMs)
+          ? now - result.durationMs
+          : now;
       return new Date(startMs).toISOString();
     })();
 
     const computedEndedAt = (() => {
-      if (!isTerminal) return undefined;
+      // Don't set ended_at if status is IN_PROGRESS or if not terminal
+      if (result.status === ProofyResultStatus.IN_PROGRESS || !isTerminal) return undefined;
       if (result.endedAt) return result.endedAt;
       const startMs = Date.parse(computedStartedAt);
-      if (Number.isFinite(startMs) && Number.isFinite(result.durationMs)) {
+      if (
+        Number.isFinite(startMs) &&
+        typeof result.durationMs === 'number' &&
+        Number.isFinite(result.durationMs)
+      ) {
         return new Date(startMs + result.durationMs).toISOString();
       }
       return new Date().toISOString();
@@ -181,8 +220,6 @@ export class ProofyClient {
       status: result.status,
       started_at: computedStartedAt,
       ended_at: computedEndedAt,
-      duration_ms: typeof result.durationMs === 'number' ? result.durationMs : undefined,
-      message: result.error?.message,
       // attributes: {
       //   file: result.file,
       //   line: result.line,
@@ -192,11 +229,58 @@ export class ProofyClient {
       //   stderr: result.stderr,
       //   annotations: result.annotations,
       //   parameters: result.parameters,
-      //   // attachments are not uploaded here; presign/upload/finalize would be separate
       // },
     };
-    const res = await this.request<{ id: number; started_at: string; }>('POST', `/v1/runs/${encodeURIComponent(runId)}/results`, body);
+
+    // Only include duration_ms if we have ended_at (API requirement: duration_ms requires ended_at)
+    if (computedEndedAt && typeof result.durationMs === 'number') {
+      body.duration_ms = result.durationMs;
+    }
+    if (result.error?.message !== undefined) {
+      body.message = result.error.message;
+    }
+
+    const res = await this.request<{ id: number; started_at: string }>(
+      'POST',
+      `/v1/runs/${encodeURIComponent(runId)}/results`,
+      body
+    );
     return { resultId: String(res.id) };
+  }
+
+  async updateTestResult(
+    runId: string,
+    resultId: string,
+    patch: Partial<ProofyTestResult>
+  ): Promise<void> {
+    const body: Record<string, unknown> = {};
+
+    if (patch.status !== undefined) {
+      body.status = patch.status;
+    }
+
+    if (patch.endedAt !== undefined) {
+      body.ended_at = patch.endedAt;
+    }
+
+    if (typeof patch.durationMs === 'number') {
+      body.duration_ms = patch.durationMs;
+    }
+
+    if (patch.error?.message !== undefined) {
+      body.message = patch.error.message;
+    }
+
+    // TODO: add attributes
+    // if (patch.annotations !== undefined && Array.isArray(patch.annotations) && patch.annotations.length > 0) {
+    //   body.attributes = patch.annotations;
+    // }
+
+    await this.request(
+      'PATCH',
+      `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}`,
+      body
+    );
   }
 
   async endRun(runId: string, payload: ProofyRunEnd): Promise<void> {
@@ -210,7 +294,13 @@ export class ProofyClient {
   async presignArtifact(
     runId: string,
     resultId: string,
-    req: { filename: string; mimeType: string; sizeBytes: number; hashSha256: string; type?: number }
+    req: {
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      hashSha256: string;
+      type?: number;
+    }
   ): Promise<{
     artifactId: string;
     upload: { method: string; url: string; headers: Record<string, string>; expires_at: string };
@@ -227,13 +317,29 @@ export class ProofyClient {
       artifact_id: number;
       upload: { method: string; url: string; headers: Record<string, string>; expires_at: string };
       reservation_expires_at: string;
-    }>('POST', `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}/artifacts/presign`, body);
-    return { artifactId: String(res.artifact_id), upload: res.upload, reservation_expires_at: res.reservation_expires_at };
+    }>(
+      'POST',
+      `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}/artifacts/presign`,
+      body
+    );
+    return {
+      artifactId: String(res.artifact_id),
+      upload: res.upload,
+      reservation_expires_at: res.reservation_expires_at,
+    };
   }
 
-  async finalizeArtifact(runId: string, resultId: string, artifactId: string): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  async finalizeArtifact(
+    runId: string,
+    resultId: string,
+    artifactId: string
+  ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
     try {
-      const body = await this.request<Record<string, unknown>>('POST', `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}/artifacts/${encodeURIComponent(artifactId)}/finalize`, {});
+      const body = await this.request<Record<string, unknown>>(
+        'POST',
+        `/v1/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(resultId)}/artifacts/${encodeURIComponent(artifactId)}/finalize`,
+        {}
+      );
       return { statusCode: 200, body: body || {} };
     } catch (err) {
       if (err instanceof HttpError) {
@@ -245,7 +351,7 @@ export class ProofyClient {
 
   /**
    * Upload data to a presigned URL (typically PUT).
-   * 
+   *
    * For S3 presigned URLs, we MUST NOT include default client headers
    * (Authorization, User-Agent, Accept) as they weren't part of the signature.
    * We create a standalone request without the client's default headers.
@@ -257,7 +363,7 @@ export class ProofyClient {
   ): Promise<void> {
     const debug = String(process.env.PROOFY_DEBUG || '').toLowerCase();
     const isDebug = debug === '1' || debug === 'true' || debug === 'yes';
-    
+
     if (isDebug) {
       // eslint-disable-next-line no-console
       console.log('[ProofyClient]', 'uploadToPresignedUrl', 'PUT', url, `(${data.length} bytes)`);
@@ -271,13 +377,15 @@ export class ProofyClient {
     });
 
     if (!uploadRes.ok) {
-      throw new Error(`Failed to upload to presigned URL: ${uploadRes.status} ${uploadRes.statusText}`);
+      throw new Error(
+        `Failed to upload to presigned URL: ${uploadRes.status} ${uploadRes.statusText}`
+      );
     }
   }
 
   /**
    * Upload an artifact with known metadata: presign, upload, finalize.
-   * 
+   *
    * @param runId - Run ID
    * @param resultId - Result ID
    * @param file - Buffer or file path
@@ -328,7 +436,11 @@ export class ProofyClient {
     await this.uploadToPresignedUrl(url, buffer, headers);
 
     // Step 4: Finalize
-    const { statusCode, body } = await this.finalizeArtifact(runId, resultId, presignResponse.artifactId);
+    const { statusCode, body } = await this.finalizeArtifact(
+      runId,
+      resultId,
+      presignResponse.artifactId
+    );
 
     return {
       artifactId: presignResponse.artifactId,
@@ -339,7 +451,7 @@ export class ProofyClient {
 
   /**
    * Upload an artifact by auto-computing size, MIME type, and SHA-256.
-   * 
+   *
    * @param runId - Run ID
    * @param resultId - Result ID
    * @param file - File path, Buffer, or base64 string
@@ -359,7 +471,7 @@ export class ProofyClient {
     }
   ): Promise<{ artifactId: string; statusCode: number; finalize: Record<string, unknown> }> {
     const crypto = await import('crypto');
-    
+
     // Determine filename
     let finalFilename: string;
     if (typeof options.file === 'string') {
@@ -396,7 +508,4 @@ export class ProofyClient {
       type: options.type ?? ProofyArtifactType.OTHER,
     });
   }
-
 }
-
-

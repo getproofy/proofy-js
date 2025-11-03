@@ -13,14 +13,14 @@ npm i -D proofy-playwright-reporter
 In your `playwright.config.ts`:
 
 ```ts
-import type { PlaywrightTestConfig } from "@playwright/test";
-import { ProofyPlaywrightReporter } from "proofy-playwright-reporter";
+import type { PlaywrightTestConfig } from '@playwright/test';
+import { ProofyPlaywrightReporter } from 'proofy-playwright-reporter';
 
 const config: PlaywrightTestConfig = {
   reporter: [
     [
       ProofyPlaywrightReporter,
-      { endpoint: "https://api.proofy.io", token: process.env.PROOFY_TOKEN },
+      { endpoint: 'https://api.proofy.io', token: process.env.PROOFY_TOKEN },
     ],
   ],
 };

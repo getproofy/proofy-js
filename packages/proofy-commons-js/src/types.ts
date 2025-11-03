@@ -5,6 +5,7 @@ export type ProofyConfig = {
   runAttributes?: Record<string, unknown>;
   mode?: 'live' | 'lazy' | 'batch';
   concurrency?: number;
+  batchSize?: number;
 };
 
 export type ProofyTestAttachment = {
@@ -74,4 +75,3 @@ export enum ProofyArtifactType {
   ATTACHMENT = 5,
   OTHER = 6,
 }
-

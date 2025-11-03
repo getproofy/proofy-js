@@ -49,7 +49,7 @@ describe('ProofyClient', () => {
         expect.objectContaining({
           method: 'POST',
           headers: expect.objectContaining({
-            'Authorization': 'Bearer test-token',
+            Authorization: 'Bearer test-token',
             'Content-Type': 'application/json',
           }),
         })
@@ -71,9 +71,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 1, started_at: '2024-01-01T00:00:00Z' }),
       };
 
-      fetchMock
-        .mockResolvedValueOnce(failResponse)
-        .mockResolvedValueOnce(successResponse);
+      fetchMock.mockResolvedValueOnce(failResponse).mockResolvedValueOnce(successResponse);
 
       const promise = client.beginRun({
         project: 123,
@@ -107,9 +105,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 1, started_at: '2024-01-01T00:00:00Z' }),
       };
 
-      fetchMock
-        .mockResolvedValueOnce(rateLimitResponse)
-        .mockResolvedValueOnce(successResponse);
+      fetchMock.mockResolvedValueOnce(rateLimitResponse).mockResolvedValueOnce(successResponse);
 
       const promise = client.beginRun({
         project: 123,
@@ -180,9 +176,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 1, started_at: '2024-01-01T00:00:00Z' }),
       };
 
-      fetchMock
-        .mockRejectedValueOnce(networkError)
-        .mockResolvedValueOnce(successResponse);
+      fetchMock.mockRejectedValueOnce(networkError).mockResolvedValueOnce(successResponse);
 
       const promise = client.beginRun({
         project: 123,
@@ -289,7 +283,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 100, started_at: '2024-01-01T12:00:00Z' }),
       });
 
-      const result = await client.sendTestResult('42', {
+      const result = await client.createTestResult('42', {
         id: 'test-1',
         title: 'Test A',
         path: 'suite/Test A',
@@ -319,7 +313,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 101, started_at: '2024-01-01T12:00:00Z' }),
       });
 
-      await client.sendTestResult('42', {
+      await client.createTestResult('42', {
         id: 'test-2',
         title: 'Test B',
         path: 'suite/Test B',
@@ -337,7 +331,7 @@ describe('ProofyClient', () => {
 
       const callBody = JSON.parse(fetchMock.mock.calls[0][1].body);
       expect(callBody.status).toBe(ProofyResultStatus.FAILED);
-      expect(callBody.message).toBe('Assertion failed\n\nstack trace');
+      expect(callBody.message).toBe('Assertion failed');
     });
 
     it('should map timedOut to BROKEN status', async () => {
@@ -348,7 +342,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 102, started_at: '2024-01-01T12:00:00Z' }),
       });
 
-      await client.sendTestResult('42', {
+      await client.createTestResult('42', {
         id: 'test-3',
         title: 'Test C',
         path: 'suite/Test C',
@@ -372,7 +366,7 @@ describe('ProofyClient', () => {
         json: async () => ({ id: 103, started_at: '2024-01-01T12:00:00Z' }),
       });
 
-      await client.sendTestResult('42', {
+      await client.createTestResult('42', {
         id: 'test-4',
         title: 'Test D',
         path: 'suite/Test D',
@@ -397,7 +391,7 @@ describe('ProofyClient', () => {
       });
 
       // This would be unusual but testing the logic
-      await client.sendTestResult('42', {
+      await client.createTestResult('42', {
         id: 'test-5',
         title: 'Test E',
         path: 'suite/Test E',
@@ -494,7 +488,12 @@ describe('ProofyClient', () => {
         headers: new Map([['content-type', 'application/json']]),
         json: async () => ({
           artifact_id: 9002,
-          upload: { method: 'PUT', url: 'https://example.com', headers: {}, expires_at: '2024-01-01T13:00:00Z' },
+          upload: {
+            method: 'PUT',
+            url: 'https://example.com',
+            headers: {},
+            expires_at: '2024-01-01T13:00:00Z',
+          },
           reservation_expires_at: '2024-01-01T14:00:00Z',
         }),
       });
@@ -572,10 +571,7 @@ describe('ProofyClient', () => {
         startedAt: '2024-01-01T00:00:00Z',
       });
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        'https://api.test.com/v1/runs',
-        expect.anything()
-      );
+      expect(fetchMock).toHaveBeenCalledWith('https://api.test.com/v1/runs', expect.anything());
     });
 
     it('should properly encode URL parameters', async () => {
@@ -597,4 +593,3 @@ describe('ProofyClient', () => {
     });
   });
 });
-

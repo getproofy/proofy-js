@@ -6,8 +6,5 @@
     "composite": true
   },
   "include": ["src"],
-  "references": [
-    { "path": "../proofy-commons-js" }
-  ]
+  "references": [{ "path": "../proofy-commons-js" }]
 }
-

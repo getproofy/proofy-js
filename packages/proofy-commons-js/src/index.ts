@@ -1,6 +1,4 @@
 export * from './types';
 export * from './config';
 export * from './httpClient';
-export * from './dispatcher';
-
-
+export * from './publishers';
