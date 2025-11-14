@@ -1,3 +1,54 @@
+// Node.js global types
+declare const process: {
+  env: Record<string, string | undefined>;
+  stdout?: { write: (data: string) => boolean };
+  stderr?: { write: (data: string) => boolean };
+  cwd(): string;
+};
+
+type BufferEncoding =
+  | 'ascii'
+  | 'utf8'
+  | 'utf-8'
+  | 'utf16le'
+  | 'ucs2'
+  | 'ucs-2'
+  | 'base64'
+  | 'base64url'
+  | 'latin1'
+  | 'binary'
+  | 'hex';
+
+interface BufferConstructor {
+  from(data: Uint8Array | ReadonlyArray<number> | string, encoding?: BufferEncoding): Buffer;
+  isBuffer(obj: any): obj is Buffer;
+  alloc(size: number, fill?: string | Buffer | number, encoding?: BufferEncoding): Buffer;
+}
+
+interface Buffer extends Uint8Array {
+  toString(encoding?: BufferEncoding, start?: number, end?: number): string;
+}
+
+declare const Buffer: BufferConstructor;
+
+// Node.js modules
+declare module 'node:path' {
+  export const sep: string;
+  export function extname(path: string): string;
+  export function basename(path: string, ext?: string): string;
+  export function join(...paths: string[]): string;
+  export function resolve(...paths: string[]): string;
+  export function relative(from: string, to: string): string;
+}
+
+declare module 'node:crypto' {
+  export function randomBytes(size: number): Buffer;
+  export function createHash(algorithm: string): {
+    update(data: string | Buffer): any;
+    digest(encoding: BufferEncoding): string;
+  };
+}
+
 declare module '@playwright/test/reporter' {
   export type FullConfig = unknown;
   export type Suite = {
@@ -67,4 +118,21 @@ declare module '@playwright/test/reporter' {
     onError?(error: TestError): void | Promise<void>;
     onEnd?(): void | Promise<void>;
   }
+}
+
+declare module '@playwright/test' {
+  export interface TestInfo {
+    attach(
+      name: string,
+      options: {
+        path?: string;
+        body?: Buffer | string;
+        contentType?: string;
+      }
+    ): Promise<void>;
+  }
+  
+  export const test: {
+    info(): TestInfo;
+  };
 }

@@ -13,8 +13,8 @@
     "sourceMap": true,
     "baseUrl": ".",
     "paths": {
-      "proofy-commons-js": ["packages/proofy-commons-js/src"],
-      "proofy-commons-js/*": ["packages/proofy-commons-js/src/*"]
+      "proofy-js": ["packages/proofy-commons-js/src"],
+      "proofy-js/*": ["packages/proofy-commons-js/src/*"]
     }
   }
 }

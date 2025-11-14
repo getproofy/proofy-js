@@ -220,17 +220,71 @@ export class ProofyClient {
       status: result.status,
       started_at: computedStartedAt,
       ended_at: computedEndedAt,
-      // attributes: {
-      //   file: result.file,
-      //   line: result.line,
-      //   column: result.column,
-      //   retry: result.retry,
-      //   stdout: result.stdout,
-      //   stderr: result.stderr,
-      //   annotations: result.annotations,
-      //   parameters: result.parameters,
-      // },
     };
+
+    // Add attributes object if any metadata is present
+    // API expects all values to be strings or JSON strings
+    const attributes: Record<string, string> = {};
+    if (result.file !== undefined) attributes.file = String(result.file);
+    if (result.line !== undefined) attributes.line = String(result.line);
+    if (result.column !== undefined) attributes.column = String(result.column);
+    if (result.retry !== undefined) attributes.retry = String(result.retry);
+    if (result.stdout !== undefined && result.stdout.length > 0) {
+      attributes.stdout = JSON.stringify(result.stdout);
+    }
+    if (result.stderr !== undefined && result.stderr.length > 0) {
+      attributes.stderr = JSON.stringify(result.stderr);
+    }
+
+    // Process annotations to extract Proofy metadata
+    if (result.annotations !== undefined) {
+      const annotations = result.annotations;
+
+      // Extract proofyAttributes and flatten them into attributes
+      if (Array.isArray(annotations.proofyAttributes)) {
+        for (const attr of annotations.proofyAttributes as Array<{ name: string; value: string }>) {
+          if (attr.name && attr.value !== undefined) {
+            attributes[attr.name] = String(attr.value);
+          }
+        }
+      }
+
+      // Extract severity
+      if (annotations.proofySeverity !== undefined) {
+        attributes.severity = String(annotations.proofySeverity);
+      }
+
+      // Extract description with special prefix
+      if (annotations.proofyDescription !== undefined) {
+        attributes.__proofy_description = String(annotations.proofyDescription);
+      }
+
+      // Extract links as JSON string
+      if (annotations.proofyLinks !== undefined) {
+        attributes.__proofy_links = JSON.stringify(annotations.proofyLinks);
+      }
+
+      // Store remaining annotations (excluding proofy-specific ones)
+      const remainingAnnotations: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(annotations)) {
+        if (!key.startsWith('proofy')) {
+          remainingAnnotations[key] = value;
+        }
+      }
+
+      if (Object.keys(remainingAnnotations).length > 0) {
+        attributes.annotations = JSON.stringify(remainingAnnotations);
+      }
+    }
+
+    if (result.parameters !== undefined) {
+      attributes.parameters = JSON.stringify(result.parameters);
+    }
+
+    // Only include attributes if not empty
+    if (Object.keys(attributes).length > 0) {
+      body.attributes = attributes;
+    }
 
     // Only include duration_ms if we have ended_at (API requirement: duration_ms requires ended_at)
     if (computedEndedAt && typeof result.durationMs === 'number') {
@@ -271,10 +325,69 @@ export class ProofyClient {
       body.message = patch.error.message;
     }
 
-    // TODO: add attributes
-    // if (patch.annotations !== undefined && Array.isArray(patch.annotations) && patch.annotations.length > 0) {
-    //   body.attributes = patch.annotations;
-    // }
+    // Add attributes object if any metadata is present
+    // API expects all values to be strings or JSON strings
+    const attributes: Record<string, string> = {};
+    if (patch.file !== undefined) attributes.file = String(patch.file);
+    if (patch.line !== undefined) attributes.line = String(patch.line);
+    if (patch.column !== undefined) attributes.column = String(patch.column);
+    if (patch.retry !== undefined) attributes.retry = String(patch.retry);
+    if (patch.stdout !== undefined && patch.stdout.length > 0) {
+      attributes.stdout = JSON.stringify(patch.stdout);
+    }
+    if (patch.stderr !== undefined && patch.stderr.length > 0) {
+      attributes.stderr = JSON.stringify(patch.stderr);
+    }
+
+    // Process annotations to extract Proofy metadata
+    if (patch.annotations !== undefined) {
+      const annotations = patch.annotations;
+
+      // Extract proofyAttributes and flatten them into attributes
+      if (Array.isArray(annotations.proofyAttributes)) {
+        for (const attr of annotations.proofyAttributes as Array<{ name: string; value: string }>) {
+          if (attr.name && attr.value !== undefined) {
+            attributes[attr.name] = String(attr.value);
+          }
+        }
+      }
+
+      // Extract severity
+      if (annotations.proofySeverity !== undefined) {
+        attributes.severity = String(annotations.proofySeverity);
+      }
+
+      // Extract description with special prefix
+      if (annotations.proofyDescription !== undefined) {
+        attributes.__proofy_description = String(annotations.proofyDescription);
+      }
+
+      // Extract links as JSON string
+      if (annotations.proofyLinks !== undefined) {
+        attributes.__proofy_links = JSON.stringify(annotations.proofyLinks);
+      }
+
+      // Store remaining annotations (excluding proofy-specific ones)
+      const remainingAnnotations: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(annotations)) {
+        if (!key.startsWith('proofy')) {
+          remainingAnnotations[key] = value;
+        }
+      }
+
+      if (Object.keys(remainingAnnotations).length > 0) {
+        attributes.annotations = JSON.stringify(remainingAnnotations);
+      }
+    }
+
+    if (patch.parameters !== undefined) {
+      attributes.parameters = JSON.stringify(patch.parameters);
+    }
+
+    // Only include attributes if not empty
+    if (Object.keys(attributes).length > 0) {
+      body.attributes = attributes;
+    }
 
     await this.request(
       'PATCH',
@@ -496,7 +609,10 @@ export class ProofyClient {
       buffer = options.file;
     }
 
-    const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+    const hash = crypto
+      .createHash('sha256')
+      .update(buffer as any)
+      .digest('hex');
     const sizeBytes = buffer.length;
 
     return await this.uploadArtifactFile(runId, resultId, {

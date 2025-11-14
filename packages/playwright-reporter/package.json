@@ -5,6 +5,18 @@
   "license": "Apache-2.0",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./autoconfig": {
+      "import": "./dist/autoconfig.js",
+      "require": "./dist/autoconfig.js",
+      "types": "./dist/autoconfig.d.ts"
+    }
+  },
   "files": [
     "dist"
   ],
@@ -17,7 +29,7 @@
     "proofy"
   ],
   "dependencies": {
-    "proofy-commons-js": "file:../proofy-commons-js"
+    "proofy-js": "file:../proofy-commons-js"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.40.0"

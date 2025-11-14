@@ -1,5 +1,5 @@
 {
-  "name": "proofy-commons-js",
+  "name": "proofy-js",
   "version": "0.1.0",
   "description": "Shared utilities, types, and async HTTP client for Proofy JS tooling",
   "license": "Apache-2.0",

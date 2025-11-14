@@ -8,9 +8,20 @@ import type {
 } from '@playwright/test/reporter';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { resolveProofyConfig, assertValidConfig, ProofyResultStatus } from 'proofy-commons-js';
-import { ProofyDispatcher } from 'proofy-commons-js/dispatcher';
-import type { ProofyConfig, ProofyTestResult } from 'proofy-commons-js';
+import {
+  resolveProofyConfig,
+  assertValidConfig,
+  ProofyResultStatus,
+  type ProofyConfig,
+  type ProofyTestResult,
+} from 'proofy-js';
+import { ProofyDispatcher } from 'proofy-js/dispatcher';
+import {
+  isProofyContextMessage,
+  parseProofyContextMessage,
+  processContextMessage,
+  type TestData,
+} from './messageHandler.js';
 
 function stripAnsi(input?: string): string | undefined {
   if (typeof input !== 'string') return input;
@@ -260,11 +271,57 @@ export class ProofyPlaywrightReporter implements Reporter {
     void this.dispatcher.onTestBegin(payload).catch(() => undefined);
   }
 
-  onTestEnd(test: TestCase, result: TestResult) {
+  async onTestEnd(test: TestCase, result: TestResult) {
     if (!this.dispatcher) return;
     let outcome: ProofyTestResult['outcome'] = result.status;
 
     const { testIdentifier, pathString, relativeFile, loc } = buildTestMetadata(test, this.baseDir);
+
+    // Process Proofy context messages from attachments
+    const testData: TestData = {
+      attributes: [],
+      links: [],
+      attachments: [],
+    };
+
+    const debug = String(process.env.PROOFY_DEBUG || '').toLowerCase();
+    const isDebug = debug === '1' || debug === 'true' || debug === 'yes';
+
+    if (isDebug) {
+      console.log('[Reporter] Processing test:', test.title);
+      console.log('[Reporter] Total attachments:', result.attachments?.length || 0);
+      result.attachments?.forEach((att, idx) => {
+        console.log(`[Reporter] Attachment ${idx}:`, {
+          name: att.name,
+          contentType: att.contentType,
+          isProofyMessage: isProofyContextMessage(att as any),
+        });
+      });
+    }
+
+    if (result.attachments) {
+      for (const attachment of result.attachments) {
+        if (attachment.contentType && isProofyContextMessage(attachment as any)) {
+          try {
+            // attachment.body can be a Promise, so we need to await it
+            const body = await Promise.resolve(attachment.body);
+            if (body) {
+              const message = parseProofyContextMessage(body);
+              if (isDebug) {
+                console.log('[Reporter] Parsed proofy message:', message);
+              }
+              processContextMessage(message, testData);
+            }
+          } catch (error) {
+            console.error('Failed to process Proofy context message:', error);
+          }
+        }
+      }
+    }
+
+    if (isDebug) {
+      console.log('[Reporter] Collected testData:', testData);
+    }
 
     // Check for skip/fail annotations
     type Annotation = { type: string; description?: string };
@@ -355,11 +412,33 @@ export class ProofyPlaywrightReporter implements Reporter {
       error,
       stdout: (result.stdout || []).map(String),
       stderr: (result.stderr || []).map(String),
-      annotations: test.annotations as unknown as Record<string, unknown>,
+      annotations: {
+        ...(test.annotations as unknown as Record<string, unknown>),
+        // Add Proofy metadata to annotations
+        ...(testData.attributes && testData.attributes.length > 0
+          ? { proofyAttributes: testData.attributes }
+          : {}),
+        ...(testData.links && testData.links.length > 0 ? { proofyLinks: testData.links } : {}),
+        ...(testData.severity ? { proofySeverity: testData.severity } : {}),
+        ...(testData.description ? { proofyDescription: testData.description } : {}),
+      },
       parameters: test.project?.metadata as Record<string, unknown>,
-      attachments: (result.attachments || [])
-        .filter((a) => a.name !== 'error-context')
-        .map((a) => ({ name: a.name, contentType: a.contentType, path: a.path })),
+      attachments: [
+        // Regular attachments (excluding proofy-metadata and error-context)
+        ...(result.attachments || [])
+          .filter(
+            (a) =>
+              a.name !== 'error-context' && !(a.contentType && isProofyContextMessage(a as any))
+          )
+          .map((a) => ({ name: a.name, contentType: a.contentType, path: a.path })),
+        // Proofy test context attachments
+        ...(testData.attachments || []).map((a) => ({
+          name: a.name,
+          contentType: a.contentType,
+          path: a.path,
+          bodyBase64: a.content ? a.content.toString('base64') : undefined,
+        })),
+      ],
     };
     void this.dispatcher.onTestEnd(payload).catch(() => undefined);
   }

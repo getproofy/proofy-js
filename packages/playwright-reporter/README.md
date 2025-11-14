@@ -28,7 +28,7 @@ const config: PlaywrightTestConfig = {
 export default config;
 ```
 
-The reporter uses `proofy-commons-js` under the hood for config resolution and async API calls. You can also configure via environment variables:
+The reporter uses `proofy-js` under the hood for config resolution and async API calls. You can also configure via environment variables:
 
 - `PROOFY_ENDPOINT`
 - `PROOFY_TOKEN`

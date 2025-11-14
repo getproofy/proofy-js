@@ -1,10 +1,14 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { ProofyPlaywrightReporter } from '../reporter';
 import type { FullConfig, Suite, TestCase, TestResult, TestError } from '@playwright/test/reporter';
-import { resolveProofyConfig, assertValidConfig, ProofyResultStatus } from 'proofy-commons-js';
-import { ProofyDispatcher } from 'proofy-commons-js/dispatcher';
+import {
+  resolveProofyConfig,
+  assertValidConfig,
+  ProofyResultStatus,
+} from 'proofy-js';
+import { ProofyDispatcher } from 'proofy-js/dispatcher';
 
-// Mock proofy-commons-js
+// Mock proofy-js (via dist path)
 const mockDispatcher = {
   onRunBegin: vi.fn().mockResolvedValue(undefined),
   onTestBegin: vi.fn().mockResolvedValue(undefined),
@@ -12,8 +16,8 @@ const mockDispatcher = {
   onRunEnd: vi.fn().mockResolvedValue(undefined),
 };
 
-vi.mock('proofy-commons-js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('proofy-commons-js')>();
+vi.mock('proofy-js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('proofy-js')>();
   return {
     ...actual,
     resolveProofyConfig: vi.fn((partial) => ({
@@ -26,7 +30,7 @@ vi.mock('proofy-commons-js', async (importOriginal) => {
   };
 });
 
-vi.mock('proofy-commons-js/dispatcher', () => ({
+vi.mock('proofy-js/dispatcher', () => ({
   ProofyDispatcher: vi.fn(function (this: any) {
     return mockDispatcher;
   }),
